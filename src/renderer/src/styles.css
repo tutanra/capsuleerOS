@@ -1153,6 +1153,174 @@ tr.training .train-pct { color: var(--train); }
   text-overflow: ellipsis;
 }
 .grow { flex: 1; }
+.planet { min-width: 0; max-width: 100%; padding: 12px 14px 16px; border-bottom: 1px solid rgba(201, 164, 92, 0.22); }
+.planet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+}
+.planet-head strong { font-weight: 500; }
+.planet-head span { color: var(--dim); }
+.planet-flow { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; padding-top: 12px; }
+.planet-chain { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding-bottom: 6px; }
+.planet-step { display: flex; align-items: flex-start; flex: 1 1 0; min-width: 0; }
+.planet-col { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.planet-join {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  height: 28px;
+  margin-top: 10px;
+  color: var(--gold);
+}
+.planet-join span { font-size: 20px; line-height: 1; }
+.planet-card {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(201, 164, 92, 0.38);
+}
+.planet-card.expired { border-color: rgba(214, 69, 69, 0.75); }
+.planet-card .role {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--fs-ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.planet-card h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 6px;
+  font-size: var(--fs);
+  font-weight: 500;
+}
+.planet-card h4 span { min-width: 0; overflow-wrap: break-word; }
+.planet-card p { margin: 0 0 6px; }
+.planet-empty { color: var(--dim); }
+.planet-holds { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.planet-holds li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.planet-holds li > span { min-width: 0; }
+.planet-holds strong { display: block; font-weight: 500; overflow-wrap: break-word; }
+.planet-holds small { display: block; color: var(--dim); letter-spacing: 0; overflow-wrap: break-word; }
+.planet-holds .isk-amount { color: var(--gold); }
+.planet-meter { margin-top: 8px; }
+.planet-meter-bar { display: block; height: 4px; background: rgba(255, 255, 255, 0.08); }
+.planet-meter-bar i { display: block; height: 100%; background: var(--gold); }
+.planet-meter small { display: block; margin-top: 4px; color: var(--dim); }
+.planet-mode { margin-left: auto; align-self: center; }
+.planet-mode button {
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: var(--fs-ui);
+}
+.planet-simple { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
+.planet-simple-line { width: 100%; }
+.planet-pipeline {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 2px 8px;
+}
+.planet-stage-wrap { display: flex; align-items: flex-start; }
+.planet-link {
+  width: 36px;
+  height: 2px;
+  margin-top: 47px;
+  flex: 0 0 36px;
+  background: linear-gradient(90deg, rgba(224, 194, 122, 0.15), rgba(224, 194, 122, 0.75));
+}
+.planet-stage {
+  --stage: var(--gold);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 132px;
+  text-align: center;
+  gap: 2px;
+}
+.planet-stage.dest { width: 220px; }
+.planet-stage.run { --stage: var(--green); }
+.planet-stage.done { --stage: var(--red); }
+.planet-stage.hold { --stage: var(--gold); }
+.planet-stage.hot { --stage: var(--red); }
+.planet-stage.arrive { --stage: var(--cyan); }
+.planet-stage.complete { --stage: var(--green); }
+.planet-stage.idle { --stage: var(--dim); }
+.planet-stage.stop { --stage: var(--red); }
+.planet-gauge { width: 96px; height: 96px; display: block; color: var(--stage); }
+.planet-gauge .track { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 7; }
+.planet-gauge .value {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 7;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px currentColor);
+  transform: rotate(-90deg);
+  transform-origin: 44px 44px;
+}
+.planet-gauge.full .value { stroke-linecap: butt; }
+.planet-gauge text {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+.planet-stage-name {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: var(--fs-ui);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.planet-stage-state {
+  color: var(--stage);
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.planet-stage small { color: var(--dim); letter-spacing: 0; }
+.planet-goods {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+.planet-goods li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(201, 164, 92, 0.22);
+}
+.planet-goods strong { display: block; font-weight: 500; }
+.planet-goods small { display: block; color: var(--dim); }
+.planet-goods .isk-amount { color: var(--gold); }
+.planet-cap { width: 100%; margin-top: 8px; }
+.planet-cap .planet-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+}
+.planet-cap .planet-meter-bar { flex: 1 1 auto; min-width: 0; }
+.planet-cap .planet-meter small { margin-top: 0; white-space: nowrap; }
 
 .settings-pane { padding: 18px 20px; }
 .settings-list { display: flex; flex-direction: column; gap: 12px; width: 100%; }

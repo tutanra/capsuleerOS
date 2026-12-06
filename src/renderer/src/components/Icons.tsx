@@ -92,6 +92,15 @@ export function ModuleIcon({ id }: IconProps) {
     )
   }
 
+  if (id === 'planetary') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="4.2" />
+        <ellipse cx="12" cy="12" rx="8.5" ry="3.2" transform="rotate(-24 12 12)" />
+      </svg>
+    )
+  }
+
   if (id === 'settings') {
     return (
       <svg {...common}>

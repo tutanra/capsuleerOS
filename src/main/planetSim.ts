@@ -1,0 +1,285 @@
+import schematics from '../shared/planet-schematics.json'
+import type { PlanetSiteKind } from '../renderer/src/types'
+
+type Recipe = {
+  cycle: number
+  inputs: { id: number; qty: number }[]
+  output: { id: number; qty: number } | null
+}
+
+const RECIPES = schematics as Record<string, Recipe>
+
+/** CCP: el `qty_per_cycle` de ESI es la base, no lo que sale en cada ciclo. */
+const DECAY_FACTOR = 0.012
+const NOISE_FACTOR = 0.8
+
+export function schematicMaterials(id: number): number[] {
+  const recipe = RECIPES[String(id)]
+  if (!recipe) return []
+  return [...recipe.inputs.map((input) => input.id), ...(recipe.output ? [recipe.output.id] : [])]
+}
+
+export type SimPin = {
+  id: number
+  kind: PlanetSiteKind
+  contents: { typeId: number; amount: number }[]
+  cycleTime: number
+  qtyPerCycle: number
+  productTypeId: number
+  expiry: number | null
+  install: number | null
+  lastCycle: number | null
+  schematicId: number | null
+  routes: { to: number; typeId: number; quantity: number }[]
+}
+
+type Stock = Map<number, number>
+
+type Node = {
+  id: number
+  kind: PlanetSiteKind
+  stock: Stock
+  capacity: number | null
+  cycleTime: number
+  qtyPerCycle: number
+  productTypeId: number
+  expiry: number
+  programStart: number
+  lastCycle: number | null
+  schematic: Recipe | null
+  busyUntil: number | null
+  routes: { to: number; typeId: number; quantity: number }[]
+}
+
+type SimEvent = { time: number; pinId: number; kind: 'extract' | 'finish'; cycle: number }
+
+function capacityOf(kind: PlanetSiteKind): number | null {
+  if (kind === 'launchpad') return 10_000
+  if (kind === 'storage') return 12_000
+  if (kind === 'command') return 500
+  return null
+}
+
+/** Unidades que deposita el extractor en el ciclo `index` (0 = el primero del programa). */
+function extractorYield(base: number, index: number, cycleSec: number): number {
+  if (base <= 0 || cycleSec <= 0 || index < 0) return 0
+  const barWidth = cycleSec / 900
+  const t = (index + 0.5) * barWidth
+  const decayValue = base / (1 + t * DECAY_FACTOR)
+  const phase = base ** 0.7
+  const wave = Math.max(
+    (Math.cos(phase + t / 12) + Math.cos(phase / 2 + t * 0.2) + Math.cos(t * 0.5)) / 3,
+    0
+  )
+  return Math.trunc(barWidth * decayValue * (1 + NOISE_FACTOR * wave))
+}
+
+/** Avanza la colonia desde la última vez que se abrió en el juego hasta ahora. */
+export function projectContents(
+  pins: SimPin[],
+  updatedIso: string,
+  volumes: Map<number, number>,
+  now = Date.now()
+): Map<number, { typeId: number; amount: number }[]> {
+  const updated = Date.parse(updatedIso)
+  const original = new Map(pins.map((pin) => [pin.id, pin.contents]))
+  if (!Number.isFinite(updated) || now - updated < 60_000 || now < updated) return original
+
+  const nodes = new Map<number, Node>()
+  for (const pin of pins) {
+    const stock: Stock = new Map()
+    for (const item of pin.contents) {
+      if (item.amount > 0) stock.set(item.typeId, (stock.get(item.typeId) ?? 0) + item.amount)
+    }
+    const recipe = pin.schematicId != null ? RECIPES[String(pin.schematicId)] : undefined
+    nodes.set(pin.id, {
+      id: pin.id,
+      kind: pin.kind,
+      stock,
+      capacity: capacityOf(pin.kind),
+      cycleTime: pin.cycleTime,
+      qtyPerCycle: pin.qtyPerCycle,
+      productTypeId: pin.productTypeId,
+      expiry: pin.expiry ?? updated,
+      programStart: pin.install != null && Number.isFinite(pin.install) ? pin.install : updated,
+      lastCycle: pin.lastCycle != null && Number.isFinite(pin.lastCycle) ? pin.lastCycle : null,
+      schematic: recipe?.output && recipe.inputs.length > 0 ? recipe : null,
+      busyUntil: null,
+      routes: pin.routes
+    })
+  }
+
+  const volumeOf = (typeId: number) => volumes.get(typeId) ?? 0
+  const used = (node: Node) => {
+    let total = 0
+    for (const [typeId, amount] of node.stock) total += amount * volumeOf(typeId)
+    return total
+  }
+  const take = (node: Node, typeId: number, amount: number) => {
+    const have = node.stock.get(typeId) ?? 0
+    const moved = Math.min(have, Math.max(0, Math.floor(amount)))
+    if (moved <= 0) return 0
+    const left = have - moved
+    if (left <= 0) node.stock.delete(typeId)
+    else node.stock.set(typeId, left)
+    return moved
+  }
+  const put = (node: Node, typeId: number, amount: number) => {
+    let qty = Math.max(0, Math.floor(amount))
+    const unit = volumeOf(typeId)
+    if (node.capacity != null && unit > 0) {
+      const room = Math.max(0, node.capacity - used(node))
+      qty = Math.min(qty, Math.floor(room / unit))
+    }
+    if (qty <= 0) return 0
+    node.stock.set(typeId, (node.stock.get(typeId) ?? 0) + qty)
+    return qty
+  }
+  const move = (from: Node, to: Node, typeId: number, amount: number) => {
+    const unit = volumeOf(typeId)
+    let qty = amount
+    if (to.capacity != null && unit > 0) {
+      const room = Math.max(0, to.capacity - used(to))
+      qty = Math.min(qty, Math.floor(room / unit))
+    }
+    const taken = take(from, typeId, qty)
+    if (taken <= 0) return 0
+    const stored = put(to, typeId, taken)
+    if (stored < taken) put(from, typeId, taken - stored)
+    return stored
+  }
+
+  const queue: SimEvent[] = []
+  const schedule = (event: SimEvent) => {
+    if (event.time <= updated || event.time > now) return
+    queue.push(event)
+  }
+
+  const hasBatch = (node: Node) => {
+    const recipe = node.schematic
+    return !!recipe && recipe.inputs.every((input) => (node.stock.get(input.id) ?? 0) >= input.qty)
+  }
+
+  const pullInputs = (node: Node) => {
+    const recipe = node.schematic
+    if (!recipe) return
+    for (const input of recipe.inputs) {
+      let need = input.qty - (node.stock.get(input.id) ?? 0)
+      if (need <= 0) continue
+      for (const source of nodes.values()) {
+        if (need <= 0) break
+        for (const route of source.routes) {
+          if (route.to !== node.id || route.typeId !== input.id || route.quantity <= 0) continue
+          const chunk = Math.min(need, source.stock.get(input.id) ?? 0, route.quantity)
+          if (chunk <= 0) continue
+          need -= move(source, node, input.id, chunk)
+        }
+      }
+    }
+  }
+
+  const startFactory = (node: Node, time: number) => {
+    const recipe = node.schematic
+    if (!recipe?.output || recipe.inputs.length === 0 || node.busyUntil != null || recipe.cycle <= 0) return
+    pullInputs(node)
+    if (!hasBatch(node)) return
+    node.busyUntil = time + recipe.cycle * 1000
+    schedule({ time: node.busyUntil, pinId: node.id, kind: 'finish', cycle: 0 })
+  }
+
+  const wakeDownstream = (source: Node, typeId: number, time: number) => {
+    for (const route of source.routes) {
+      if (route.typeId !== typeId || route.quantity <= 0) continue
+      const dest = nodes.get(route.to)
+      if (dest) startFactory(dest, time)
+    }
+  }
+
+  const pushProduct = (node: Node, typeId: number, time: number) => {
+    for (const route of node.routes) {
+      if (route.typeId !== typeId || route.quantity <= 0) continue
+      const dest = nodes.get(route.to)
+      if (!dest) continue
+      const have = node.stock.get(typeId) ?? 0
+      if (have <= 0) break
+      const moved = move(node, dest, typeId, Math.min(have, route.quantity))
+      if (moved > 0) {
+        startFactory(dest, time)
+        wakeDownstream(dest, typeId, time)
+      }
+    }
+    if (node.kind === 'extractor') node.stock.delete(typeId)
+  }
+
+  for (const node of nodes.values()) {
+    if (node.kind === 'extractor' && node.qtyPerCycle > 0 && node.cycleTime > 0 && node.productTypeId > 0 && node.expiry > updated) {
+      const cycleMs = node.cycleTime * 1000
+      let index = Math.floor((updated - node.programStart) / cycleMs)
+      if (index < 0) index = 0
+      let completes = node.programStart + (index + 1) * cycleMs
+      if (completes <= updated) {
+        index += 1
+        completes += cycleMs
+      }
+      if (completes <= node.expiry && completes <= now) {
+        schedule({ time: completes, pinId: node.id, kind: 'extract', cycle: index })
+      }
+      if ((node.stock.get(node.productTypeId) ?? 0) > 0) pushProduct(node, node.productTypeId, updated)
+    } else if (node.schematic) {
+      const finish = node.lastCycle != null ? node.lastCycle + node.schematic.cycle * 1000 : 0
+      if (node.lastCycle != null && hasBatch(node) && finish > updated) {
+        node.busyUntil = finish
+        schedule({ time: finish, pinId: node.id, kind: 'finish', cycle: 0 })
+      } else startFactory(node, updated)
+    }
+  }
+
+  let guard = 0
+  while (queue.length > 0 && guard < 200_000) {
+    guard += 1
+    let best = 0
+    for (let index = 1; index < queue.length; index += 1) {
+      const candidate = queue[index]!
+      const current = queue[best]!
+      const sooner = candidate.time < current.time
+      const sameTimeExtract = candidate.time === current.time && candidate.kind === 'extract' && current.kind !== 'extract'
+      if (sooner || sameTimeExtract) best = index
+    }
+    const event = queue.splice(best, 1)[0]
+    if (!event || event.time > now) break
+    const node = nodes.get(event.pinId)
+    if (!node) continue
+    if (event.kind === 'extract') {
+      if (event.time > node.expiry) continue
+      const qty = extractorYield(node.qtyPerCycle, event.cycle, node.cycleTime)
+      if (qty > 0) put(node, node.productTypeId, qty)
+      pushProduct(node, node.productTypeId, event.time)
+      const cycleMs = node.cycleTime * 1000
+      const next = event.cycle + 1
+      const following = node.programStart + (next + 1) * cycleMs
+      if (following <= node.expiry && following <= now) {
+        schedule({ time: following, pinId: node.id, kind: 'extract', cycle: next })
+      }
+    } else {
+      node.busyUntil = null
+      const recipe = node.schematic
+      if (recipe?.output && hasBatch(node)) {
+        for (const input of recipe.inputs) take(node, input.id, input.qty)
+        put(node, recipe.output.id, recipe.output.qty)
+        pushProduct(node, recipe.output.id, event.time)
+      }
+      startFactory(node, event.time)
+    }
+  }
+
+  const projected = new Map<number, { typeId: number; amount: number }[]>()
+  for (const node of nodes.values()) {
+    projected.set(
+      node.id,
+      [...node.stock.entries()]
+        .filter(([, amount]) => amount > 0)
+        .map(([typeId, amount]) => ({ typeId, amount }))
+    )
+  }
+  return projected
+}

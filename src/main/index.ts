@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Menu, ipcMain, screen, type Rectangle } from 'electron'
 import { join } from 'node:path'
-import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, itemHistory, itemMarket, listCharacters, removeCharacter, reorderCharacters, searchMarketTypes, skillDescription } from './eve'
+import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, itemHistory, itemMarket, listCharacters, loadColonies, removeCharacter, reorderCharacters, searchMarketTypes, skillDescription } from './eve'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readStore, writeStore, type WindowState } from './store'
 import { checkForUpdates, currentUpdate, installUpdate, startUpdates } from './update'
 
@@ -111,6 +111,7 @@ ipcMain.handle('market:orders', (_event, characterId: number, regionId: number, 
 )
 ipcMain.handle('market:history', (_event, regionId: number, typeId: number) => itemHistory(regionId, typeId))
 ipcMain.handle('skills:description', (_event, typeId: number) => skillDescription(typeId))
+ipcMain.handle('planets:colonies', (_event, characterId: number) => loadColonies(characterId))
 ipcMain.handle('update:state', () => currentUpdate())
 ipcMain.handle('update:version', () => app.getVersion())
 ipcMain.handle('update:check', () => {

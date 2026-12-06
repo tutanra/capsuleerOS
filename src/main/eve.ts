@@ -7,6 +7,8 @@ import type {
   CharacterProfile,
   JournalRow,
   MarketBook,
+  PlanetColony,
+  PlanetSite,
   MarketBookOrder,
   MarketDay,
   MarketTypeHit,
@@ -16,6 +18,7 @@ import type {
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
+import { projectContents, schematicMaterials, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
 const BASE_ATTRIBUTE = 17
@@ -457,7 +460,7 @@ async function loadMarketPrices(): Promise<Map<number, number>> {
   const rows = await esi<{ type_id: number; average_price?: number; adjusted_price?: number }[]>('/markets/prices/')
   const prices = new Map<number, number>()
   for (const row of rows) {
-    const price = row.average_price ?? row.adjusted_price ?? 0
+    const price = row.average_price || row.adjusted_price || 0
     if (price > 0) prices.set(row.type_id, price)
   }
   return prices
@@ -664,6 +667,232 @@ async function resolveAccelerator(
   }
 }
 
+const PLANET_TYPES: Record<string, string> = {
+  temperate: 'Templado',
+  barren: 'Árido',
+  oceanic: 'Oceánico',
+  ice: 'Helado',
+  gas: 'Gas',
+  lava: 'Lava',
+  storm: 'Tormenta',
+  plasma: 'Plasma'
+}
+
+type EsiPlanet = {
+  last_update: string
+  num_pins: number
+  planet_id: number
+  planet_type: string
+  solar_system_id: number
+  upgrade_level: number
+}
+
+type EsiPin = {
+  pin_id: number
+  type_id: number
+  expiry_time?: string
+  install_time?: string
+  last_cycle_start?: string
+  schematic_id?: number
+  contents?: { amount: number; type_id: number }[]
+  extractor_details?: {
+    cycle_time: number
+    product_type_id: number
+    qty_per_cycle: number
+  }
+  factory_details?: { schematic_id: number }
+}
+
+type EsiRoute = {
+  source_pin_id: number
+  destination_pin_id: number
+  content_type_id: number
+  quantity: number
+}
+
+type EsiLayout = {
+  pins?: EsiPin[]
+  routes?: EsiRoute[]
+}
+
+function planetTypeLabel(type: string): string {
+  return PLANET_TYPES[type] ?? type
+}
+
+function siteKind(name: string, pin: EsiPin): PlanetSite['kind'] {
+  if (pin.extractor_details || name.includes('Extractor')) return 'extractor'
+  if (name.includes('Launchpad')) return 'launchpad'
+  if (name.includes('Storage')) return 'storage'
+  if (name.includes('Command Center')) return 'command'
+  if (name.includes('High-Tech')) return 'hightech'
+  if (name.includes('Advanced Industry')) return 'advanced'
+  return 'basic'
+}
+
+function siteCapacity(kind: PlanetSite['kind']): number | null {
+  if (kind === 'launchpad') return 10_000
+  if (kind === 'storage') return 12_000
+  return null
+}
+
+const schematicCache = new Map<number, string>()
+
+async function schematicNames(ids: number[]): Promise<Map<number, string>> {
+  const missing = ids.filter((id) => !schematicCache.has(id))
+  await mapPool(missing, 6, async (id) => {
+    const row = await esi<{ schematic_name?: string }>(`/universe/schematics/${id}/`).catch(() => null)
+    schematicCache.set(id, row?.schematic_name ?? '')
+    return null
+  })
+  const map = new Map<number, string>()
+  for (const id of ids) map.set(id, schematicCache.get(id) ?? '')
+  return map
+}
+
+async function characterColonies(characterId: number, token: string): Promise<PlanetColony[] | null> {
+  const list = await optionalEsi<EsiPlanet[]>(`/characters/${characterId}/planets/`, token)
+  if (!list) return null
+  if (list.length === 0) return []
+
+  const [layouts, planetInfos] = await Promise.all([
+    mapPool(list, 4, (planet) =>
+      optionalEsi<EsiLayout>(`/characters/${characterId}/planets/${planet.planet_id}/`, token)
+    ),
+    mapPool(list, 4, (planet) =>
+      esi<{ name: string }>(`/universe/planets/${planet.planet_id}/`).catch(() => null)
+    )
+  ])
+
+  const typeIds: number[] = []
+  const schematicIds: number[] = []
+  for (const layout of layouts) {
+    for (const pin of layout?.pins ?? []) {
+      typeIds.push(pin.type_id)
+      if (pin.extractor_details) typeIds.push(pin.extractor_details.product_type_id)
+      for (const content of pin.contents ?? []) typeIds.push(content.type_id)
+      const schematicId = pin.factory_details?.schematic_id ?? pin.schematic_id
+      if (schematicId) {
+        schematicIds.push(schematicId)
+        typeIds.push(...schematicMaterials(schematicId))
+      }
+    }
+    for (const route of layout?.routes ?? []) typeIds.push(route.content_type_id)
+  }
+  const [names, prices, volumes, schematics] = await Promise.all([
+    namesOf([...typeIds, ...list.map((planet) => planet.solar_system_id)]),
+    marketPrices().catch(() => new Map<number, number>()),
+    typeVolumes(typeIds).catch(() => new Map<number, { volume: number; packaged: number }>()),
+    schematicNames([...new Set(schematicIds)])
+  ])
+
+  return list
+    .map((planet, index) => {
+      const layout = layouts[index]
+      const pins = layout?.pins ?? []
+      const routes = layout?.routes ?? []
+      const unitVolumes = new Map<number, number>()
+      for (const [typeId, info] of volumes) unitVolumes.set(typeId, info.volume)
+      const simPins: SimPin[] = pins.map((pin) => {
+        const name = names.get(pin.type_id) ?? ''
+        const schematicId = pin.factory_details?.schematic_id ?? pin.schematic_id ?? null
+        return {
+          id: pin.pin_id,
+          kind: siteKind(name, pin),
+          contents: (pin.contents ?? []).map((content) => ({
+            typeId: content.type_id,
+            amount: content.amount
+          })),
+          cycleTime: pin.extractor_details?.cycle_time ?? 0,
+          qtyPerCycle: pin.extractor_details?.qty_per_cycle ?? 0,
+          productTypeId: pin.extractor_details?.product_type_id ?? 0,
+          expiry: pin.expiry_time ? Date.parse(pin.expiry_time) : null,
+          install: pin.install_time ? Date.parse(pin.install_time) : null,
+          lastCycle: pin.last_cycle_start ? Date.parse(pin.last_cycle_start) : null,
+          schematicId,
+          routes: routes
+            .filter((route) => route.source_pin_id === pin.pin_id)
+            .map((route) => ({
+              to: route.destination_pin_id,
+              typeId: route.content_type_id,
+              quantity: route.quantity
+            }))
+        }
+      })
+      const projected = projectContents(simPins, planet.last_update, unitVolumes)
+      const sites: PlanetSite[] = pins.flatMap((pin) => {
+        const name = names.get(pin.type_id) ?? `Instalación ${pin.type_id}`
+        const kind = siteKind(name, pin)
+        const details = pin.extractor_details
+        const expires = pin.expiry_time ?? null
+        const schematicId = pin.factory_details?.schematic_id ?? pin.schematic_id
+        const schematic = schematicId ? schematics.get(schematicId) || undefined : undefined
+        const contents = (projected.get(pin.pin_id) ?? [])
+          .map((content) => ({
+            typeId: content.typeId,
+            name: names.get(content.typeId) ?? `Tipo ${content.typeId}`,
+            amount: content.amount,
+            volume: (volumes.get(content.typeId)?.volume ?? 0) * content.amount,
+            value: (prices.get(content.typeId) ?? 0) * content.amount
+          }))
+          .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, 'es'))
+        const site: PlanetSite = {
+          id: pin.pin_id,
+          typeId: pin.type_id,
+          name,
+          kind,
+          capacity: siteCapacity(kind),
+          contents,
+          routes: routes
+            .filter((route) => route.source_pin_id === pin.pin_id)
+            .map((route) => ({
+              to: route.destination_pin_id,
+              typeId: route.content_type_id,
+              name: names.get(route.content_type_id) ?? `Tipo ${route.content_type_id}`,
+              quantity: route.quantity
+            })),
+          ...(details
+            ? {
+                productTypeId: details.product_type_id,
+                product: names.get(details.product_type_id) ?? `Tipo ${details.product_type_id}`,
+                qtyPerCycle: details.qty_per_cycle,
+                cycleTime: details.cycle_time,
+                installed: pin.install_time ?? null,
+                expires,
+                expired: expires != null && Date.parse(expires) <= Date.now()
+              }
+            : {}),
+          ...(schematic ? { schematic } : {})
+        }
+        if (kind === 'command' && contents.length === 0 && site.routes.length === 0) return []
+        return [site]
+      })
+      const soonest = sites
+        .map((site) => site.expires)
+        .filter((value): value is string => Boolean(value))
+        .sort()[0] ?? ''
+      return {
+        soonest,
+        colony: {
+          planetId: planet.planet_id,
+          name: planetInfos[index]?.name ?? `Planeta ${planet.planet_id}`,
+          system: names.get(planet.solar_system_id) ?? 'Sistema',
+          planetType: planetTypeLabel(planet.planet_type),
+          upgradeLevel: planet.upgrade_level,
+          pins: planet.num_pins,
+          updated: planet.last_update,
+          sites
+        }
+      }
+    })
+    .sort((a, b) => {
+      if (!a.soonest && !b.soonest) return a.colony.name.localeCompare(b.colony.name, 'es')
+      if (!a.soonest) return 1
+      if (!b.soonest) return -1
+      return a.soonest.localeCompare(b.soonest)
+    })
+    .map((row) => row.colony)
+}
+
 function resolveMultipilot(): CharacterProfile['multipilot'] {
   const store = readStore()
   const now = Date.now()
@@ -682,6 +911,7 @@ async function buildProfile(accessToken: string, claims: EveClaims): Promise<Cha
   const catalogTask = skillCatalog()
   const assetsTask = characterAssets(characterId, token)
   const ordersTask = characterOrders(characterId, token)
+  const coloniesTask = characterColonies(characterId, token)
 
   const [info, skillsDoc, queueDoc, location, ship, clones, wallet, journalDoc] = await Promise.all([
     esi<{ corporation_id: number; alliance_id?: number; security_status: number }>(`/characters/${characterId}/`),
@@ -838,6 +1068,8 @@ async function buildProfile(accessToken: string, claims: EveClaims): Promise<Cha
   const rawOrders = await ordersTask
   if (!rawOrders) missing.push('mercado')
   const orders = rawOrders ? await describeOrders(rawOrders, token) : []
+  const colonies = await coloniesTask
+  if (!colonies) missing.push('planetary')
 
   return {
     id: `eve-${characterId}`,
@@ -869,7 +1101,8 @@ async function buildProfile(accessToken: string, claims: EveClaims): Promise<Cha
     multipilot: resolveMultipilot(),
     locations,
     journal,
-    orders
+    orders,
+    colonies: colonies ?? []
   }
 }
 
@@ -1098,6 +1331,11 @@ async function accessToken(characterId: number): Promise<string> {
   const until = Date.now() + Math.max(15_000, (tokens.expires_in || 1200) * 1000 - 30_000)
   accessTokenCache.set(characterId, { token: tokens.access_token, until })
   return tokens.access_token
+}
+
+export async function loadColonies(characterId: number): Promise<PlanetColony[] | null> {
+  const token = await accessToken(characterId)
+  return characterColonies(characterId, token)
 }
 
 function placeLabel(place: string, system: string): string {

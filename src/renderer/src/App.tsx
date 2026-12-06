@@ -8,6 +8,7 @@ import { Inventory } from './modules/Inventory'
 import { ItemMarket } from './modules/ItemMarket'
 import { Market } from './modules/Market'
 import { Overview } from './modules/Overview'
+import { Planetary } from './modules/Planetary'
 import { Settings } from './modules/Settings'
 import { Skills } from './modules/Skills'
 import { Wallet } from './modules/Wallet'
@@ -28,7 +29,7 @@ export function App() {
         <Neocom active={module} onSelect={setModule} />
         <main className="workspace">
           <section className="stage" aria-label={MODULES[module].title}>
-            <header className="stage-title" hidden={(module === 'inventory' && !!profile) || module === 'wiki'}>
+            <header className="stage-title" hidden={(module === 'inventory' && !!profile) || (module === 'planetary' && !!profile) || module === 'wiki'}>
               {MODULES[module].title}
             </header>
             <div className="stage-body">
@@ -70,6 +71,9 @@ export function App() {
                   </div>
                   <div className="module-pane" hidden={module !== 'wallet'}>
                     <Wallet key={profile.id} />
+                  </div>
+                  <div className="module-pane" hidden={module !== 'planetary'}>
+                    <Planetary key={profile.id} />
                   </div>
                 </>
               )}

@@ -15,5 +15,6 @@ export const EVE_SCOPES = [
   'esi-clones.read_implants.v1',
   'esi-universe.read_structures.v1',
   'esi-markets.read_character_orders.v1',
-  'esi-markets.structure_markets.v1'
+  'esi-markets.structure_markets.v1',
+  'esi-planets.manage_planets.v1'
 ] as const

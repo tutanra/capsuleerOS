@@ -1,4 +1,13 @@
-export type ModuleId = 'overview' | 'skills' | 'market' | 'inventory' | 'wallet' | 'prices' | 'wiki' | 'settings'
+export type ModuleId =
+  | 'overview'
+  | 'skills'
+  | 'market'
+  | 'inventory'
+  | 'wallet'
+  | 'planetary'
+  | 'prices'
+  | 'wiki'
+  | 'settings'
 
 export type ModuleMeta = {
   title: string
@@ -11,12 +20,13 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   inventory: { title: 'Inventario', blurb: 'Activos por ubicación' },
   market: { title: 'Mercado', blurb: 'Órdenes de compra y venta' },
   wallet: { title: 'Monedero', blurb: 'Saldo y diario' },
+  planetary: { title: 'Planetary', blurb: 'Colonias y extractores' },
   prices: { title: 'Market', blurb: 'Dónde está más barato un objeto' },
   wiki: { title: 'UniWiki', blurb: 'Anomalías y exploración' },
   settings: { title: 'Ajustes', blurb: 'Preferencias de la interfaz' }
 }
 
-export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet']
+export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'planetary']
 
 export const UTILITIES: ModuleId[] = ['prices', 'wiki']
 
@@ -152,6 +162,52 @@ export type JournalRow = {
   balance: number
 }
 
+export type PlanetHold = {
+  typeId: number
+  name: string
+  amount: number
+  volume: number
+  value: number
+}
+
+export type PlanetRoute = {
+  to: number
+  typeId: number
+  name: string
+  quantity: number
+}
+
+export type PlanetSiteKind = 'extractor' | 'basic' | 'advanced' | 'hightech' | 'storage' | 'launchpad' | 'command'
+
+export type PlanetSite = {
+  id: number
+  typeId: number
+  name: string
+  kind: PlanetSiteKind
+  capacity: number | null
+  contents: PlanetHold[]
+  routes: PlanetRoute[]
+  productTypeId?: number
+  product?: string
+  qtyPerCycle?: number
+  cycleTime?: number
+  installed?: string | null
+  expires?: string | null
+  expired?: boolean
+  schematic?: string
+}
+
+export type PlanetColony = {
+  planetId: number
+  name: string
+  system: string
+  planetType: string
+  upgradeLevel: number
+  pins: number
+  updated: string
+  sites: PlanetSite[]
+}
+
 /** Acelerador cerebral activo (ESI no da inicio/fin). */
 export type ActiveAccelerator = {
   name: string
@@ -175,4 +231,5 @@ export type CharacterProfile = {
   locations: AssetLocation[]
   journal: JournalRow[]
   orders: CharacterOrder[]
+  colonies?: PlanetColony[]
 }
