@@ -195,6 +195,8 @@ export type PlanetSite = {
   expires?: string | null
   expired?: boolean
   schematic?: string
+  /** Materiales por ciclo del esquema; si faltan, la fábrica no está fabricando. */
+  schematicInputs?: { typeId: number; qty: number }[]
 }
 
 export type PlanetColony = {

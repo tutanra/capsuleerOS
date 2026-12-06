@@ -19,6 +19,12 @@ export function schematicMaterials(id: number): number[] {
   return [...recipe.inputs.map((input) => input.id), ...(recipe.output ? [recipe.output.id] : [])]
 }
 
+export function schematicInputs(id: number): { typeId: number; qty: number }[] {
+  const recipe = RECIPES[String(id)]
+  if (!recipe?.output || recipe.inputs.length === 0) return []
+  return recipe.inputs.map((input) => ({ typeId: input.id, qty: input.qty }))
+}
+
 export type SimPin = {
   id: number
   kind: PlanetSiteKind

@@ -217,6 +217,16 @@ function isFactory(kind: PlanetSiteKind): boolean {
   return kind === 'basic' || kind === 'advanced' || kind === 'hightech'
 }
 
+/** Tiene un lote completo de todos los inputs del esquema (no solo algo de material). */
+function factoryReady(site: PlanetSite): boolean {
+  const inputs = site.schematicInputs
+  if (!inputs || inputs.length === 0) return false
+  return inputs.every((input) => {
+    const held = site.contents.find((item) => item.typeId === input.typeId)?.amount ?? 0
+    return held >= input.qty
+  })
+}
+
 function heldVolume(sites: PlanetSite[]): number {
   return sites.reduce((sum, site) => sum + site.contents.reduce((inner, item) => inner + item.volume, 0), 0)
 }
@@ -322,7 +332,7 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
   const destinations = body.filter(
     (site) => (site.kind === 'launchpad' || site.kind === 'storage') && site.routes.length === 0
   )
-  const running = factories.filter((site) => site.contents.length > 0)
+  const running = factories.filter(factoryReady)
   const storageCap = storages.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
   const storageUsed = heldVolume(storages)
   const storagePct = storageCap > 0 ? (storageUsed / storageCap) * 100 : 0
@@ -348,13 +358,15 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
   const arrived = arrivedPct >= 99.5
   const factoryTone: StageTone = running.length === 0 ? (arrived ? 'idle' : 'stop') : 'run'
   const factoryCenter = factories.length === 0 ? '—' : running.length === factories.length ? formatNum(factories.length) : `${formatNum(running.length)}/${formatNum(factories.length)}`
-  const factoryState = running.length > 0 ? 'Funcionando' : 'Paradas'
+  const factoryState = running.length > 0 ? 'Funcionando' : 'En espera...'
   const factoryDetail =
     factories.length === 0
       ? undefined
       : running.length === factories.length
         ? `${formatNum(factories.length)} ${factories.length === 1 ? 'fábrica' : 'fábricas'}`
-        : `${formatNum(running.length)} de ${formatNum(factories.length)}`
+        : running.length === 0
+          ? `${formatNum(factories.length)} ${factories.length === 1 ? 'fábrica' : 'fábricas'}`
+          : `${formatNum(running.length)} de ${formatNum(factories.length)}`
   const storageName = (() => {
     const names = new Set(storages.flatMap((site) => site.contents.map((item) => item.name)))
     if (names.size === 0) return 'Vacío'
