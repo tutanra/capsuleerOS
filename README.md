@@ -1,35 +1,107 @@
 # capsuleerOS
 
-Companion de escritorio para [EVE Online](https://www.eveonline.com/). Consulta habilidades, inventario, órdenes de mercado y monedero de uno o varios personajes a través de la [ESI](https://developers.eveonline.com/api-explorer) y del inicio de sesión de EVE (SSO).
+Companion de escritorio para [EVE Online](https://www.eveonline.com/). Una ventana para mirar tus personajes sin abrir el cliente: dónde están, qué entrenan, qué tienen, qué venden y cómo van las colonias.
 
-La interfaz está en español. Los datos del personaje se leen en vivo y el acceso es solo de lectura. La aplicación de EVE va incluida; los tokens de refresco se guardan solo en el equipo.
+La interfaz está en español. Los datos se leen en vivo y el acceso es solo de lectura. Puedes conectar varios personajes y pasar de uno a otro desde el retrato de la barra superior.
 
-## Qué incluye
+## Probarlo
 
-| Módulo | Contenido |
-| --- | --- |
-| Resumen | Identidad, corporación, alianza, sistema, estación, nave, clon, puntos de habilidad, saldo y entrenamiento en curso |
-| Habilidades | Cola de entrenamiento, habilidades entrenadas, habilidades no obtenidas y cálculo de puntos |
-| Inventario | Activos agrupados por ubicación, con contenido anidado, volumen y valor |
-| Mercado | Órdenes de compra y venta del personaje |
-| Monedero | Saldo y diario de movimientos |
-| Market | Búsqueda de objetos, libro de órdenes y historial de precios |
-| UniWiki | Acceso rápido a anomalías y exploración de EVE University, con la wiki incrustada |
+La versión actual es la **0.1.4**.
 
-En Market se puede mirar la región actual del personaje, el conjunto de hubs (The Forge, Domain, Sinq Laison, Heimatar, Metropolis y Essence) o todas las regiones del k-space. El catálogo de objetos vive en `src/shared/market-types.json`.
+**[Descargar capsuleerOS 0.1.4](https://github.com/tutanra/capsuleerOS/releases/tag/v0.1.4)**
 
-Se pueden conectar varios personajes, reordenarlos y quitarlos. La ventana no tiene marco del sistema y recuerda tamaño y posición.
+- **Windows:** instalador.
+- **Linux:** AppImage.
 
-## Requisitos
+Al abrirla, pulsa **Añadir personaje**. Se abre el navegador con el inicio de sesión de EVE. capsuleerOS pide permiso para leer los datos y guarda el acceso solo en tu equipo. La aplicación de EVE ya va incluida: no hay que crear otra ni pegar ninguna clave.
+
+En Windows, SmartScreen puede avisar la primera vez, porque el instalador no está firmado.
+
+## La aplicación
+
+El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero y planetary. Debajo están las utilidades, que sirven igual para cualquiera: el buscador de precios y la UniWiki. Ajustes queda al final, bajo Sistema.
+
+### Resumen
+
+Quién es el personaje, de qué corporación, en qué sistema y estación, con qué nave y clon, y cuántos puntos de habilidad tiene. A la derecha, el entrenamiento en curso y accesos al resto de apartados.
+
+![Resumen: identidad, nave, entrenamiento y accesos](docs/images/resumen.png)
+
+### Habilidades
+
+La cola de entrenamiento, con los puntos que faltan, los días y el nivel al que va cada habilidad. En el lateral están las habilidades ya entrenadas y una calculadora de puntos.
+
+![Cola de habilidades](docs/images/habilidades.png)
+
+### Inventario
+
+Los activos agrupados por estación o estructura. Cada ubicación se abre y enseña naves y objetos, con cantidad, volumen y un valor estimado. Arriba queda el total del personaje. Se puede filtrar por nombre o ver todas las ubicaciones a la vez.
+
+![Inventario por ubicación, con naves y valor estimado](docs/images/inventario.png)
+
+### Mercado
+
+Las órdenes de compra y venta del propio personaje: precio, lo que queda por cumplir, ubicación, alcance, caducidad y valor. Hay un filtro por nombre. Si el personaje no tiene órdenes, el apartado lo dice.
+
+![Órdenes de venta del personaje](docs/images/mercado.png)
+
+### Monedero
+
+El saldo y el diario de movimientos: fecha, referencia, la otra parte del apunte, el importe y el saldo que quedó después.
+
+![Saldo y diario del monedero](docs/images/monedero.png)
+
+### Planetary
+
+Las colonias del personaje. Cada planeta abre en una vista simple, de un vistazo: extracción, almacén, fábricas y lo que ya ha llegado al final.
+
+- La extracción es el avance del programa. Al 100 % el programa ha terminado.
+- El almacén es lo lleno que está.
+- Las fábricas dicen si están funcionando.
+- El launchpad, o el almacén donde termina la cadena, muestra la mercancía que ya ha llegado: cantidad, volumen y precio, y qué parte del material de la colonia está ya ahí.
+
+A la derecha del título, **Al final** suma el valor de esa mercancía en todas las colonias.
+
+Los números se proyectan desde la última vez que se abrió la colonia en el cliente. La ESI guarda esa visita, y capsuleerOS avanza extractores y fábricas hasta ahora.
+
+![Colonias en vista simple](docs/images/planetary.png)
+
+**Detalle** pasa a la cadena, puesto a puesto: cada extractor, almacén, fábrica y launchpad, con lo que contiene y la ruta entre ellos. Simple y Detalle se eligen en cada planeta por separado.
+
+![Cadena de una colonia en detalle](docs/images/planetary-detalle.png)
+
+### Market
+
+Buscador de precios, aparte de las órdenes del personaje. Escribes un objeto y ves dónde se vende y dónde se compra: cantidad, precio, ubicación y caducidad. Puedes limitar la búsqueda a la región del personaje, a los hubs (The Forge, Domain, Sinq Laison, Heimatar, Metropolis y Essence) o a todo el k-space.
+
+![Libro de órdenes de un objeto](docs/images/market.png)
+
+### UniWiki
+
+Atajos a la wiki de EVE University. Anomalías que salen en el escáner, sin sondas, y firmas de exploración: sondas, reliquias, gas y agujeros de gusano. Cada tarjeta abre el artículo. También se puede buscar.
+
+![Atajos de la UniWiki](docs/images/wiki.png)
+
+### Ajustes
+
+- **Actualización.** Busca una versión nueva en GitHub. La búsqueda automática solo ocurre en la aplicación instalada.
+- **Escala de la interfaz.** Cambia el tamaño del entorno. El control se queda fijo al arrastrarlo, para que la ventana no se mueva.
+- **Zona horaria.** Las fechas de la cola, el mercado y el monedero pueden verse en hora EVE o en la hora local. El reloj de la barra sigue en hora EVE.
+
+![Ajustes de actualización, escala y zona horaria](docs/images/ajustes.png)
+
+## Desarrollo
+
+### Requisitos
 
 - [Node.js](https://nodejs.org/) 22.12 o superior y npm
 - Una cuenta de EVE Online
 
-## Acceso a EVE
+### Acceso a EVE
 
 capsuleerOS incluye la aplicación pública `92b64cefb22d45809e751b4abf2cd6ee`. No hace falta crear otra ni pegar un Client ID. No hay Client Secret: el inicio de sesión usa PKCE.
 
-El acceso pedido es solo de lectura:
+El acceso pedido es de lectura:
 
 - `esi-skills.read_skills.v1`
 - `esi-skills.read_skillqueue.v1`
@@ -42,10 +114,13 @@ El acceso pedido es solo de lectura:
 - `esi-universe.read_structures.v1`
 - `esi-markets.read_character_orders.v1`
 - `esi-markets.structure_markets.v1`
+- `esi-planets.manage_planets.v1`
+
+Ese último scope es el que publica CCP para leer colonias. capsuleerOS solo consulta.
 
 La callback registrada es `http://127.0.0.1:47821/callback`. capsuleerOS abre el navegador y escucha la respuesta en ese puerto. Si está ocupado, ciérralo y vuelve a conectar el personaje.
 
-## Instalación
+### Instalación
 
 ```bash
 git clone https://github.com/tutanra/capsuleerOS.git
@@ -53,7 +128,7 @@ cd capsuleerOS
 npm install
 ```
 
-## Ejecución
+### Ejecución
 
 ```bash
 npm run dev
@@ -61,7 +136,7 @@ npm run dev
 
 En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El navegador suelto no puede completar el acceso: hay que usar la ventana de Electron.
 
-## Scripts
+### Scripts
 
 | Comando | Qué hace |
 | --- | --- |
@@ -73,11 +148,11 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 | `npm run dist:linux` | Genera un AppImage en `release/`, sin subirlo |
 | `npm run dist:mac` | Genera un zip de macOS en `release/`, sin subirlo |
 
-## Publicar una versión
+### Publicar una versión
 
-Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando tú creas una etiqueta `vX.Y.Z` y la subes. El número de `package.json` no decide la release: lo decide la etiqueta.
+Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.1.3`. La siguiente tiene que ser mayor, por ejemplo `v0.1.4` si es un arreglo o `v0.2.0` si es un cambio más amplio.
+La última publicada es `v0.1.4`. La siguiente tiene que ser mayor, por ejemplo `v0.1.5` si es un arreglo o `v0.2.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 
@@ -88,17 +163,17 @@ La última publicada es `v0.1.3`. La siguiente tiene que ser mayor, por ejemplo 
 2. Crea la etiqueta sobre ese commit y súbela. Sustituye el número por el que hayas elegido.
 
    ```bash
-   git tag v0.1.4
-   git push origin v0.1.4
+   git tag v0.1.5
+   git push origin v0.1.5
    ```
 
-Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en https://github.com/tutanra/capsuleerOS/releases/tag/v0.1.4 (con el número de tu etiqueta). El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.
+Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en la release de esa etiqueta. El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.
 
 No reutilices una etiqueta ya publicada. Si el flujo falla, corrige el código, súbelo a `main` y usa un número nuevo.
 
 `npm run dist:win` y `npm run dist:linux` solo dejan los archivos en la carpeta local `release/`. No los envían a GitHub.
 
-La aplicación instalada mira esa release al arrancar y cada cuatro horas. Si hay una versión más nueva, la descarga y pide reiniciar. En Windows tiene que haberse instalado con el setup, no con un ejecutable suelto. En Linux hay que abrir el propio AppImage: un binario extraído no puede sustituirse solo. `npm run dev` no busca actualizaciones. El instalador de Windows no está firmado, así que SmartScreen puede avisar la primera vez.
+La aplicación instalada mira esa release al arrancar y cada cuatro horas. Si hay una versión más nueva, la descarga y pide reiniciar. En Windows tiene que haberse instalado con el setup, no con un ejecutable suelto. En Linux hay que abrir el propio AppImage: un binario extraído no puede sustituirse solo. `npm run dev` no busca actualizaciones.
 
 Para regenerar el catálogo de objetos del mercado desde la ESI:
 
@@ -108,7 +183,7 @@ node scripts/build-market-types.mjs
 
 El script recorre categorías, grupos y nombres publicados y reescribe `src/shared/market-types.json`.
 
-## Datos locales
+### Datos locales
 
 Los tokens de refresco se guardan en `capsuleeros.json`, dentro de la carpeta de datos de usuario de Electron. En Windows esa ruta es:
 
@@ -118,16 +193,16 @@ Los tokens de refresco se guardan en `capsuleeros.json`, dentro de la carpeta de
 
 Ese archivo no forma parte del repositorio. No lo copies al proyecto ni lo subas a ningún sitio.
 
-## Estructura
+### Estructura
 
 ```
 src/main       Proceso principal: ventana, SSO, ESI y almacén local
 src/preload    Puente IPC expuesto como window.os
 src/renderer   Interfaz React
-src/shared     Scopes, callback y catálogo de tipos
+src/shared     Scopes, callback, recetas de planetary y catálogo de tipos
 scripts        Regeneración del catálogo de mercado
 ```
 
-## Stack
+### Stack
 
 Electron, electron-vite, React 19 y TypeScript. El identificador de la aplicación empaquetada es `app.capsuleeros.desktop`.
