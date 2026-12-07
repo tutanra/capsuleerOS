@@ -289,3 +289,126 @@ export function projectContents(
   }
   return projected
 }
+
+function extractorPerHour(pin: SimPin, now: number): number {
+  if (pin.kind !== 'extractor' || pin.qtyPerCycle <= 0 || pin.cycleTime <= 0 || pin.productTypeId <= 0) return 0
+  if (pin.expiry == null || pin.expiry <= now) return 0
+  const start = pin.install != null && Number.isFinite(pin.install) ? pin.install : now
+  const cycleMs = pin.cycleTime * 1000
+  let index = Math.floor((Math.max(now, start) - start) / cycleMs)
+  if (index < 0) index = 0
+  const last = Math.floor((pin.expiry - start) / cycleMs) - 1
+  if (last < index) return 0
+  let total = 0
+  let count = 0
+  for (let cycle = index; cycle <= last && count < 20_000; cycle += 1) {
+    total += extractorYield(pin.qtyPerCycle, cycle, pin.cycleTime)
+    count += 1
+  }
+  const hours = (count * pin.cycleTime) / 3600
+  return hours > 0 ? total / hours : 0
+}
+
+type IncomeJob = {
+  outputId: number
+  outPerHour: number
+  inputs: { id: number; perHour: number }[]
+}
+
+/** ISK/h de lo que acumula la colonia al ritmo actual, menos lo que hay que traer de fuera. */
+export function projectIncome(pins: SimPin[], prices: Map<number, number>, now = Date.now()): number {
+  const supply = new Map<number, number>()
+  const extracted = new Set<number>()
+  const jobs: IncomeJob[] = []
+  for (const pin of pins) {
+    if (pin.kind === 'extractor') {
+      if (pin.productTypeId > 0) extracted.add(pin.productTypeId)
+      const perHour = extractorPerHour(pin, now)
+      if (perHour > 0) supply.set(pin.productTypeId, (supply.get(pin.productTypeId) ?? 0) + perHour)
+      continue
+    }
+    const recipe = pin.schematicId != null ? RECIPES[String(pin.schematicId)] : undefined
+    if (!recipe?.output || recipe.cycle <= 0 || recipe.inputs.length === 0) continue
+    const perCycle = recipe.cycle / 3600
+    jobs.push({
+      outputId: recipe.output.id,
+      outPerHour: recipe.output.qty / perCycle,
+      inputs: recipe.inputs.map((input) => ({ id: input.id, perHour: input.qty / perCycle }))
+    })
+  }
+
+  const produced = new Set(jobs.map((job) => job.outputId))
+  const local = new Set<number>([...extracted, ...produced])
+  const depth = new Map<number, number>()
+  const depthOf = (typeId: number, seen: Set<number>): number => {
+    const known = depth.get(typeId)
+    if (known != null) return known
+    if (seen.has(typeId)) return 0
+    seen.add(typeId)
+    const makers = jobs.filter((job) => job.outputId === typeId)
+    if (makers.length === 0) {
+      depth.set(typeId, 0)
+      return 0
+    }
+    let next = 1
+    for (const maker of makers) {
+      for (const input of maker.inputs) {
+        if (local.has(input.id)) next = Math.max(next, depthOf(input.id, seen) + 1)
+      }
+    }
+    depth.set(typeId, next)
+    return next
+  }
+  for (const job of jobs) depthOf(job.outputId, new Set())
+
+  const tiers = new Map<number, IncomeJob[]>()
+  for (const job of jobs) {
+    const level = depth.get(job.outputId) ?? 1
+    const list = tiers.get(level) ?? []
+    list.push(job)
+    tiers.set(level, list)
+  }
+
+  let importCost = 0
+  for (const level of [...tiers.keys()].sort((a, b) => a - b)) {
+    const tier = tiers.get(level) ?? []
+    const scales = tier.map(() => 1)
+    const demand = new Map<number, number>()
+    tier.forEach((job, index) => {
+      const scale = scales[index] ?? 0
+      for (const input of job.inputs) {
+        if (!local.has(input.id) || scale <= 0) continue
+        demand.set(input.id, (demand.get(input.id) ?? 0) + input.perHour * scale)
+      }
+    })
+    tier.forEach((job, index) => {
+      let scale = scales[index] ?? 0
+      for (const input of job.inputs) {
+        if (!local.has(input.id) || input.perHour <= 0) continue
+        const have = Math.max(0, supply.get(input.id) ?? 0)
+        const asked = demand.get(input.id) ?? 0
+        if (asked <= have || asked <= 0) continue
+        scale = Math.min(scale, have / asked)
+      }
+      scales[index] = Math.max(0, scale)
+    })
+    tier.forEach((job, index) => {
+      const scale = scales[index] ?? 0
+      if (scale <= 0) return
+      for (const input of job.inputs) {
+        if (!local.has(input.id)) {
+          importCost += input.perHour * scale * (prices.get(input.id) ?? 0)
+          continue
+        }
+        supply.set(input.id, (supply.get(input.id) ?? 0) - input.perHour * scale)
+      }
+      supply.set(job.outputId, (supply.get(job.outputId) ?? 0) + job.outPerHour * scale)
+    })
+  }
+
+  let income = -importCost
+  for (const [typeId, amount] of supply) {
+    if (amount > 0.0001) income += amount * (prices.get(typeId) ?? 0)
+  }
+  return Math.abs(income) < 0.5 ? 0 : income
+}

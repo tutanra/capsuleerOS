@@ -1,8 +1,10 @@
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import { Isk } from '../components/Isk'
+import { IskIcon } from '../components/Icons'
 import { Spinner } from '../components/Spinner'
 import { TypeIcon } from '../components/TypeIcon'
-import { formatDotDateTime, formatNum } from '../lib/format'
+import { formatCompactIsk, formatDotDateTime, formatIsk, formatNum } from '../lib/format'
+import { useNow } from '../lib/training'
 import { useCharacter } from '../state/character'
 import { useSettings } from '../state/settings'
 import type { PlanetColony, PlanetHold, PlanetSite, PlanetSiteKind } from '../types'
@@ -227,6 +229,22 @@ function factoryReady(site: PlanetSite): boolean {
   })
 }
 
+function chainEnds(sites: PlanetSite[]): { buffers: PlanetSite[]; terminals: PlanetSite[]; fillGauge: boolean } {
+  const body = sites.filter((site) => site.kind !== 'command')
+  const buffers = body.filter(
+    (site) => (site.kind === 'storage' || site.kind === 'launchpad') && site.routes.length > 0
+  )
+  const sinks = body.filter(
+    (site) => (site.kind === 'launchpad' || site.kind === 'storage') && site.routes.length === 0
+  )
+  const hasStorage = body.some((site) => site.kind === 'storage')
+  const routedPads = buffers.filter((site) => site.kind === 'launchpad')
+  if (!hasStorage && sinks.length === 0 && routedPads.length > 0) {
+    return { buffers: [], terminals: routedPads, fillGauge: true }
+  }
+  return { buffers, terminals: sinks, fillGauge: false }
+}
+
 function heldVolume(sites: PlanetSite[]): number {
   return sites.reduce((sum, site) => sum + site.contents.reduce((inner, item) => inner + item.volume, 0), 0)
 }
@@ -325,13 +343,8 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
   const now = Date.now()
   const body = sites.filter((site) => site.kind !== 'command')
   const extractors = body.filter((site) => site.kind === 'extractor')
-  const storages = body.filter(
-    (site) => (site.kind === 'storage' || site.kind === 'launchpad') && site.routes.length > 0
-  )
+  const { buffers: storages, terminals: destinations, fillGauge } = chainEnds(body)
   const factories = body.filter((site) => isFactory(site.kind))
-  const destinations = body.filter(
-    (site) => (site.kind === 'launchpad' || site.kind === 'storage') && site.routes.length === 0
-  )
   const running = factories.filter(factoryReady)
   const storageCap = storages.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
   const storageUsed = heldVolume(storages)
@@ -355,6 +368,8 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
       ? `${formatNum(extractors.length)} ${extractors.length === 1 ? 'extractor' : 'extractores'}`
       : undefined
     : (nextExtractor ? extractorState(nextExtractor)?.text : undefined)
+  const fillPct = destCap > 0 ? (destUsed / destCap) * 100 : 0
+  const destPct = fillGauge ? fillPct : arrivedPct
   const arrived = arrivedPct >= 99.5
   const factoryTone: StageTone = running.length === 0 ? (arrived ? 'idle' : 'stop') : 'run'
   const factoryCenter = factories.length === 0 ? '—' : running.length === factories.length ? formatNum(factories.length) : `${formatNum(running.length)}/${formatNum(factories.length)}`
@@ -418,9 +433,9 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
     <Stage
       key="dest"
       wide
-      tone={arrived && goods.length > 0 ? 'complete' : goods.length > 0 ? 'arrive' : 'idle'}
-      pct={arrivedPct}
-      center={pctLabel(arrivedPct)}
+      tone={fillGauge ? (fillPct >= 85 ? 'hot' : 'hold') : arrived && goods.length > 0 ? 'complete' : goods.length > 0 ? 'arrive' : 'idle'}
+      pct={destPct}
+      center={pctLabel(destPct)}
       name={onlyLaunchpads ? 'Launchpad' : 'Destino'}
       state={goods.length > 0 ? 'Llegado' : 'Vacío'}
       detail={goods.length === 0 ? 'Nada al final de la cadena' : undefined}
@@ -478,33 +493,71 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
 function arrivedIsk(colonies: PlanetColony[]): number {
   let total = 0
   for (const colony of colonies) {
-    for (const site of colony.sites) {
-      if ((site.kind !== 'launchpad' && site.kind !== 'storage') || site.routes.length > 0) continue
-      for (const item of site.contents) total += item.value
+    for (const line of groups(colony.sites)) {
+      for (const site of chainEnds(line).terminals) {
+        for (const item of site.contents) total += item.value
+      }
     }
   }
   return total
 }
 
-function colonyWhen(iso: string): string {
+function agoLabel(elapsedMs: number): string {
+  const minutes = Math.max(0, Math.floor(elapsedMs / 60_000))
+  if (minutes < 1) return 'ahora'
+  if (minutes < 60) return `hace ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rem = minutes % 60
+  if (hours < 48) {
+    if (rem === 0) return hours === 1 ? 'hace 1 hora' : `hace ${hours} horas`
+    return `hace ${hours} h ${rem} min`
+  }
+  const days = Math.floor(hours / 24)
+  const rest = hours % 24
+  const dayText = days === 1 ? '1 día' : `${days} días`
+  if (rest === 0) return `hace ${dayText}`
+  return `hace ${dayText} ${rest} h`
+}
+
+function colonyWhen(iso: string, now: number): string {
   const then = Date.parse(iso)
   if (!Number.isFinite(then)) return ''
   const seen = formatDotDateTime(iso)
-  if (Date.now() - then < 20 * 60_000) return seen
-  return `Estimado · visto el ${seen}`
+  const ago = agoLabel(now - then)
+  if (now - then < 20 * 60_000) return `${seen} · ${ago}`
+  return `visto el ${seen} · ${ago}`
 }
 
-function Colony({ colony }: { colony: PlanetColony }) {
+function IncomeRate({ perHour }: { perHour: number }) {
+  const perDay = perHour * 24
+  const exact = `${formatIsk(perHour)} ISK/h · ${formatIsk(perDay)} ISK/día`
+  return (
+    <div className="planet-income" title={`Ingreso proyectado al ritmo actual. ${exact}`}>
+      <em>Ingreso</em>
+      <span className="isk-amount" title={`${formatIsk(perHour)} ISK/h`}>
+        <span className="isk-amount-num">{formatCompactIsk(perHour)}/h</span>
+        <IskIcon />
+      </span>
+      <span className="isk-amount" title={`${formatIsk(perDay)} ISK/día`}>
+        <span className="isk-amount-num">{formatCompactIsk(perDay)}/día</span>
+        <IskIcon />
+      </span>
+    </div>
+  )
+}
+
+function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
   const [mode, setMode] = useState<'simple' | 'detail'>('simple')
   const lines = groups(colony.sites)
   return (
     <section className="planet">
       <header className="planet-head">
         <strong>{colony.name}</strong>
-        <span>{colony.system}</span>
-        <span>{colony.planetType}</span>
-        <span>Mando {colony.upgradeLevel}</span>
-        <span className="mono">{colonyWhen(colony.updated)}</span>
+        <div className="planet-facts">
+          <span>{colony.planetType}</span>
+          <span className="mono">{colonyWhen(colony.updated, now)}</span>
+          {colony.incomePerHour != null && <IncomeRate perHour={colony.incomePerHour} />}
+        </div>
         <div className="view-toggle planet-mode" role="group" aria-label={`Vista de ${colony.name}`}>
           <button type="button" aria-pressed={mode === 'simple'} className={mode === 'simple' ? 'active' : ''} onClick={() => setMode('simple')}>
             Simple
@@ -539,6 +592,7 @@ function Colony({ colony }: { colony: PlanetColony }) {
 export const Planetary = memo(function Planetary() {
   const { profile, setAdding } = useCharacter()
   useSettings().clockMode
+  const now = useNow(60_000)
   const [colonies, setColonies] = useState<PlanetColony[] | null>(null)
   const [denied, setDenied] = useState(false)
   const [stale, setStale] = useState(false)
@@ -582,17 +636,36 @@ export const Planetary = memo(function Planetary() {
   if (!profile) return null
 
   const landed = colonies == null ? null : arrivedIsk(colonies)
+  const incomePerHour =
+    colonies == null || !colonies.some((colony) => colony.incomePerHour != null)
+      ? null
+      : colonies.reduce((sum, colony) => sum + (colony.incomePerHour ?? 0), 0)
 
   return (
     <div className="stack">
       <header className="stage-title">
         <span>Planetary</span>
-        {landed != null && (
-          <div className="inv-summary" aria-label="Valor que ya ha llegado al final de las colonias">
-            <span className="inv-stat">
-              <em>Al final</em>
-              <Isk value={landed} />
-            </span>
+        {(incomePerHour != null || landed != null) && (
+          <div className="inv-summary" aria-label="Ingreso proyectado y valor actual de las colonias">
+            {incomePerHour != null && (
+              <span className="inv-stat" title={`${formatIsk(incomePerHour)} ISK/h · ${formatIsk(incomePerHour * 24)} ISK/día`}>
+                <em>Ingreso</em>
+                <span className="isk-amount">
+                  <span className="isk-amount-num">{formatCompactIsk(incomePerHour)}/h</span>
+                  <IskIcon />
+                </span>
+                <span className="isk-amount">
+                  <span className="isk-amount-num">{formatCompactIsk(incomePerHour * 24)}/día</span>
+                  <IskIcon />
+                </span>
+              </span>
+            )}
+            {landed != null && (
+              <span className="inv-stat">
+                <em>Valor actual</em>
+                <Isk value={landed} />
+              </span>
+            )}
           </div>
         )}
       </header>
@@ -619,7 +692,7 @@ export const Planetary = memo(function Planetary() {
           </p>
         )}
         {colonies?.map((colony) => (
-          <Colony key={colony.planetId} colony={colony} />
+          <Colony key={colony.planetId} colony={colony} now={now} />
         ))}
       </div>
     </div>

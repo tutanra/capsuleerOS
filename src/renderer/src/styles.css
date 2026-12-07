@@ -1156,12 +1156,38 @@ tr.training .train-pct { color: var(--train); }
 .planet { min-width: 0; max-width: 100%; padding: 12px 14px 16px; border-bottom: 1px solid rgba(201, 164, 92, 0.22); }
 .planet-head {
   display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.planet-head strong { font-weight: 500; line-height: 1.2; }
+.planet-head span { color: var(--dim); }
+.planet-facts {
+  display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 14px;
+  column-gap: 14px;
+  row-gap: 0;
+  min-width: 0;
+  line-height: 1.2;
 }
-.planet-head strong { font-weight: 500; }
-.planet-head span { color: var(--dim); }
+.planet-head .planet-mode { margin-left: 0; align-self: flex-start; }
+.planet-income {
+  display: flex;
+  flex-basis: 100%;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  line-height: 1.2;
+}
+.planet-income em {
+  font-style: normal;
+  color: var(--gold);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-size: var(--fs-ui);
+}
+.planet-income .isk-amount { color: var(--text); font-weight: 600; }
 .planet-flow { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; padding-top: 12px; }
 .planet-chain { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding-bottom: 6px; }
 .planet-step { display: flex; align-items: flex-start; flex: 1 1 0; min-width: 0; }

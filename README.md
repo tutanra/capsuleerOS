@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.1.4**.
+La versión actual es la **0.1.6**.
 
-**[Descargar capsuleerOS 0.1.4](https://github.com/tutanra/capsuleerOS/releases/tag/v0.1.4)**
+**[Descargar capsuleerOS 0.1.6](https://github.com/tutanra/capsuleerOS/releases/tag/v0.1.6)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -152,7 +152,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.1.4`. La siguiente tiene que ser mayor, por ejemplo `v0.1.5` si es un arreglo o `v0.2.0` si es un cambio más amplio.
+La última publicada es `v0.1.6`. La siguiente tiene que ser mayor, por ejemplo `v0.1.7` si es un arreglo o `v0.2.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 

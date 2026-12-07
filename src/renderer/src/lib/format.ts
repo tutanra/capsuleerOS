@@ -11,6 +11,16 @@ export function formatIsk(value: number): string {
   return formatNum(value, 2)
 }
 
+/** Cifra corta para ritmos: 122 mil, 2,92 M. */
+export function formatCompactIsk(value: number): string {
+  const abs = Math.abs(value)
+  const sign = value < 0 ? '−' : ''
+  if (abs >= 1_000_000_000) return `${sign}${formatNum(abs / 1_000_000_000, 2)} mil M`
+  if (abs >= 1_000_000) return `${sign}${formatNum(abs / 1_000_000, abs >= 10_000_000 ? 1 : 2)} M`
+  if (abs >= 1_000) return `${sign}${formatNum(abs / 1_000, abs >= 100_000 ? 0 : 1)} mil`
+  return `${sign}${formatNum(abs, 0)}`
+}
+
 export function formatSignedIsk(value: number): string {
   const core = formatIsk(Math.abs(value))
   if (value > 0) return `+${core}`

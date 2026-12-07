@@ -208,6 +208,8 @@ export type PlanetColony = {
   pins: number
   updated: string
   sites: PlanetSite[]
+  /** ISK por hora al ritmo actual. Null si el planeta no produce. */
+  incomePerHour?: number | null
 }
 
 /** Acelerador cerebral activo (ESI no da inicio/fin). */

@@ -18,7 +18,7 @@ import type {
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
-import { projectContents, schematicInputs, schematicMaterials, type SimPin } from './planetSim'
+import { projectContents, projectIncome, schematicInputs, schematicMaterials, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
 const BASE_ATTRIBUTE = 17
@@ -882,7 +882,10 @@ async function characterColonies(characterId: number, token: string): Promise<Pl
           upgradeLevel: planet.upgrade_level,
           pins: planet.num_pins,
           updated: planet.last_update,
-          sites
+          sites,
+          incomePerHour: simPins.some((pin) => pin.kind === 'extractor' || pin.schematicId != null)
+            ? projectIncome(simPins, prices)
+            : null
         }
       }
     })
