@@ -108,32 +108,6 @@ function groups(sites: PlanetSite[]): PlanetSite[][] {
   return found.sort((a, b) => b.length - a.length)
 }
 
-function columns(sites: PlanetSite[]): PlanetSite[][] {
-  const incomingIds = new Map<number, number[]>()
-  for (const site of sites) {
-    for (const route of site.routes) {
-      const list = incomingIds.get(route.to) ?? []
-      list.push(site.id)
-      incomingIds.set(route.to, list)
-    }
-  }
-  const depth = new Map<number, number>()
-  const walk = (id: number, seen: Set<number>): number => {
-    const known = depth.get(id)
-    if (known != null) return known
-    if (seen.has(id)) return 0
-    seen.add(id)
-    const sources = (incomingIds.get(id) ?? []).filter((source) => sites.some((site) => site.id === source))
-    const next = sources.length === 0 ? 0 : Math.max(...sources.map((source) => walk(source, seen))) + 1
-    depth.set(id, next)
-    return next
-  }
-  for (const site of sites) walk(site.id, new Set())
-  const width = Math.max(0, ...depth.values())
-  const cols: PlanetSite[][] = Array.from({ length: width + 1 }, () => [])
-  for (const site of sites) cols[depth.get(site.id) ?? 0]?.push(site)
-  return cols.filter((col) => col.length > 0)
-}
 
 function SiteCard({ site }: { site: PlanetSite }) {
   const state = extractorState(site)
@@ -191,7 +165,7 @@ function SiteCard({ site }: { site: PlanetSite }) {
 }
 
 function Chain({ sites }: { sites: PlanetSite[] }) {
-  const cols = columns(sites)
+  const cols = flowOf(sites).columns
   return (
     <div className="planet-chain">
       {cols.map((col, index) => {
@@ -229,20 +203,217 @@ function factoryReady(site: PlanetSite): boolean {
   })
 }
 
-function chainEnds(sites: PlanetSite[]): { buffers: PlanetSite[]; terminals: PlanetSite[]; fillGauge: boolean } {
-  const body = sites.filter((site) => site.kind !== 'command')
-  const buffers = body.filter(
-    (site) => (site.kind === 'storage' || site.kind === 'launchpad') && site.routes.length > 0
-  )
-  const sinks = body.filter(
-    (site) => (site.kind === 'launchpad' || site.kind === 'storage') && site.routes.length === 0
-  )
-  const hasStorage = body.some((site) => site.kind === 'storage')
-  const routedPads = buffers.filter((site) => site.kind === 'launchpad')
-  if (!hasStorage && sinks.length === 0 && routedPads.length > 0) {
-    return { buffers: [], terminals: routedPads, fillGauge: true }
+function isBuffer(kind: PlanetSiteKind): boolean {
+  return kind === 'storage' || kind === 'launchpad'
+}
+
+function outputOf(site: PlanetSite): { typeId: number; name: string } | null {
+  if (!isFactory(site.kind)) return null
+  const inputs = new Set(site.schematicInputs?.map((input) => input.typeId) ?? [])
+  if (site.schematic) {
+    const named = site.routes.find((route) => route.name === site.schematic)
+    if (named) return { typeId: named.typeId, name: named.name }
   }
-  return { buffers, terminals: sinks, fillGauge: false }
+  const produced = site.routes.find((route) => !inputs.has(route.typeId))
+  return produced ? { typeId: produced.typeId, name: produced.name } : null
+}
+
+function sortSites(sites: PlanetSite[]): PlanetSite[] {
+  const order: Record<PlanetSiteKind, number> = {
+    extractor: 0,
+    basic: 1,
+    advanced: 2,
+    hightech: 3,
+    storage: 4,
+    launchpad: 5,
+    command: 6
+  }
+  return [...sites].sort(
+    (a, b) =>
+      order[a.kind] - order[b.kind] ||
+      (a.schematic ?? a.product ?? '').localeCompare(b.schematic ?? b.product ?? '', 'es') ||
+      a.id - b.id
+  )
+}
+
+/** Rango 0: no consume nada fabricado en la cadena. Si no, uno más que sus proveedoras. */
+function factoryRanks(sites: PlanetSite[]): Map<number, number> {
+  const factories = sites.filter((site) => isFactory(site.kind))
+  const producers = new Map<number, number[]>()
+  for (const factory of factories) {
+    const output = outputOf(factory)
+    if (!output) continue
+    const list = producers.get(output.typeId) ?? []
+    list.push(factory.id)
+    producers.set(output.typeId, list)
+  }
+  const rank = new Map<number, number>()
+  const walk = (id: number, seen: Set<number>): number => {
+    const known = rank.get(id)
+    if (known != null) return known
+    if (seen.has(id)) return 0
+    seen.add(id)
+    const site = factories.find((factory) => factory.id === id)
+    const upstream = (site?.schematicInputs ?? []).flatMap((input) => producers.get(input.typeId) ?? [])
+    const value = upstream.length === 0 ? 0 : 1 + Math.max(...upstream.map((source) => walk(source, seen)))
+    rank.set(id, value)
+    return value
+  }
+  for (const factory of factories) walk(factory.id, new Set())
+  return rank
+}
+
+/** Producto que ninguna otra fábrica de la cadena consume. Sin fábricas, lo que extrae. */
+function finalProducts(sites: PlanetSite[]): Map<number, string> {
+  const factories = sites.filter((site) => isFactory(site.kind))
+  const consumed = new Set(factories.flatMap((site) => site.schematicInputs?.map((input) => input.typeId) ?? []))
+  const products = new Map<number, string>()
+  for (const factory of factories) {
+    const output = outputOf(factory)
+    if (!output || consumed.has(output.typeId)) continue
+    products.set(output.typeId, output.name)
+  }
+  if (products.size === 0) {
+    for (const site of sites) {
+      if (site.kind !== 'extractor' || site.productTypeId == null || !site.product) continue
+      products.set(site.productTypeId, site.product)
+    }
+  }
+  return products
+}
+
+type ChainFlow = {
+  columns: PlanetSite[][]
+  terminals: PlanetSite[]
+  products: Map<number, string>
+  finalFactories: PlanetSite[]
+}
+
+/**
+ * Orden de fabricación. El launchpad que reparte materia prima y recibe el producto
+ * queda al cierre: esas rutas de importación no retrasan a las fábricas.
+ */
+function flowOf(sites: PlanetSite[]): ChainFlow {
+  const body = sites.filter((site) => site.kind !== 'command')
+  const ranks = factoryRanks(body)
+  const maxRank = ranks.size === 0 ? -1 : Math.max(...ranks.values())
+  const products = finalProducts(body)
+  const factories = body.filter((site) => isFactory(site.kind))
+  const extractors = body.filter((site) => site.kind === 'extractor')
+  const buffers = body.filter((site) => isBuffer(site.kind))
+  const finalFactories = factories.filter((site) => {
+    const output = outputOf(site)
+    return output != null && products.has(output.typeId)
+  })
+
+  const receivesFromRank = (buffer: PlanetSite, rank: number) =>
+    factories.some((site) => (ranks.get(site.id) ?? -1) === rank && site.routes.some((route) => route.to === buffer.id))
+
+  const receivesFactory = (buffer: PlanetSite) => factories.some((site) => site.routes.some((route) => route.to === buffer.id))
+
+  const receivesFinal = (buffer: PlanetSite) =>
+    products.size > 0 && body.some((site) => site.routes.some((route) => route.to === buffer.id && products.has(route.typeId)))
+
+  const closing = buffers.filter(receivesFinal)
+  const closingIds = new Set(closing.map((site) => site.id))
+  const used = new Set<number>(closingIds)
+  const cols: PlanetSite[][] = []
+
+  if (extractors.length > 0) cols.push(sortSites(extractors))
+
+  const head = buffers.filter(
+    (buffer) => !closingIds.has(buffer.id) && !receivesFactory(buffer) && buffer.routes.some((route) => ranks.has(route.to))
+  )
+  if (head.length > 0) {
+    cols.push(sortSites(head))
+    head.forEach((buffer) => used.add(buffer.id))
+  }
+
+  for (let rank = 0; rank <= maxRank; rank++) {
+    const column = sortSites(factories.filter((site) => (ranks.get(site.id) ?? -1) === rank))
+    if (column.length > 0) cols.push(column)
+    const between = buffers.filter((buffer) => {
+      if (used.has(buffer.id)) return false
+      if (!receivesFromRank(buffer, rank)) return false
+      return buffer.routes.some((route) => (ranks.get(route.to) ?? -1) >= rank)
+    })
+    if (between.length > 0) {
+      cols.push(sortSites(between))
+      between.forEach((buffer) => used.add(buffer.id))
+    }
+  }
+
+  const tail =
+    closing.length > 0
+      ? closing
+      : buffers.filter((buffer) => !used.has(buffer.id) && maxRank >= 0 && receivesFromRank(buffer, maxRank))
+  tail.forEach((buffer) => used.add(buffer.id))
+  const rest = buffers.filter((buffer) => !used.has(buffer.id))
+  if (rest.length > 0) cols.push(sortSites(rest))
+  if (tail.length > 0) cols.push(sortSites(tail))
+
+  return {
+    columns: cols.filter((col) => col.length > 0),
+    terminals: tail.length > 0 ? sortSites(tail) : sortSites(rest),
+    products,
+    finalFactories
+  }
+}
+
+function extractorLive(site: PlanetSite, now: number): boolean {
+  if (site.kind !== 'extractor' || site.expired || !site.expires) return false
+  const end = Date.parse(site.expires)
+  return Number.isFinite(end) && end > now
+}
+
+/** La ruta llega al destino directo o a través de un almacén o launchpad. */
+function routedToward(source: PlanetSite, typeId: number, targetId: number, sites: PlanetSite[]): boolean {
+  for (const route of source.routes) {
+    if (route.typeId !== typeId) continue
+    if (route.to === targetId) return true
+    const mid = sites.find((site) => site.id === route.to)
+    if (mid && isBuffer(mid.kind) && mid.routes.some((hop) => hop.to === targetId && hop.typeId === typeId)) return true
+  }
+  return false
+}
+
+/** Puede completar otro lote: ya lo tiene, o le llega por ruta desde un buffer o una fábrica aguas arriba. */
+function batchPossible(factory: PlanetSite, sites: PlanetSite[], seen: Set<number>, now: number): boolean {
+  if (factoryReady(factory)) return true
+  if (seen.has(factory.id)) return false
+  const inputs = factory.schematicInputs
+  if (!inputs || inputs.length === 0) return false
+  seen.add(factory.id)
+  const covered = inputs.every((input) => {
+    let available = factory.contents.find((item) => item.typeId === input.typeId)?.amount ?? 0
+    if (available >= input.qty) return true
+    for (const site of sites) {
+      if (site.id === factory.id || !routedToward(site, input.typeId, factory.id, sites)) continue
+      available += site.contents.find((item) => item.typeId === input.typeId)?.amount ?? 0
+      if (available >= input.qty) return true
+    }
+    return sites.some((site) => {
+      if (site.id === factory.id) return false
+      if (isFactory(site.kind)) {
+        const output = outputOf(site)
+        if (output?.typeId !== input.typeId || !routedToward(site, input.typeId, factory.id, sites)) return false
+        return batchPossible(site, sites, seen, now)
+      }
+      return site.kind === 'extractor' && site.productTypeId === input.typeId && extractorLive(site, now) && routedToward(site, input.typeId, factory.id, sites)
+    })
+  })
+  seen.delete(factory.id)
+  return covered
+}
+
+function factoryStageName(sites: PlanetSite[]): string {
+  const kinds = new Set(sites.map((site) => site.kind))
+  if (kinds.size !== 1) return 'Fábricas'
+  const kind = sites[0]?.kind
+  if (kind === 'basic') return 'Básica'
+  if (kind === 'advanced') return 'Avanzada'
+  if (kind === 'hightech') return 'Alta tecnología'
+  return 'Fábricas'
 }
 
 function heldVolume(sites: PlanetSite[]): number {
@@ -339,107 +510,115 @@ function Stage({
   )
 }
 
+function contentLabel(sites: PlanetSite[]): string {
+  const names = new Set(sites.flatMap((site) => site.contents.map((item) => item.name)))
+  if (names.size === 0) return 'Vacío'
+  if (names.size === 1) return [...names][0]!
+  return 'Mezcla'
+}
+
+function countLabel(count: number, one: string, many: string): string {
+  return `${formatNum(count)} ${count === 1 ? one : many}`
+}
+
+function productHolds(sites: PlanetSite[], products: Map<number, string>): PlanetHold[] {
+  return mergeHolds(
+    sites.map((site) => ({
+      ...site,
+      contents: products.size === 0 ? site.contents : site.contents.filter((item) => products.has(item.typeId))
+    }))
+  )
+}
+
 function SimpleLine({ sites }: { sites: PlanetSite[] }) {
   const now = Date.now()
   const body = sites.filter((site) => site.kind !== 'command')
-  const extractors = body.filter((site) => site.kind === 'extractor')
-  const { buffers: storages, terminals: destinations, fillGauge } = chainEnds(body)
-  const factories = body.filter((site) => isFactory(site.kind))
-  const running = factories.filter(factoryReady)
-  const storageCap = storages.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
-  const storageUsed = heldVolume(storages)
-  const storagePct = storageCap > 0 ? (storageUsed / storageCap) * 100 : 0
-  const destCap = destinations.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
-  const destUsed = heldVolume(destinations)
-  const totalVolume = heldVolume(body.filter((site) => site.kind !== 'extractor'))
-  const arrivedPct = totalVolume > 0 ? (destUsed / totalVolume) * 100 : destinations.length > 0 ? 100 : 0
-  const goods = mergeHolds(destinations)
-  const onlyLaunchpads = destinations.length > 0 && destinations.every((site) => site.kind === 'launchpad')
-  const extractionDone =
-    extractors.length === 0 ||
-    extractors.every((site) => site.expired || (site.expires != null && Date.parse(site.expires) <= now))
-  const programs = extractors.map((site) => programPct(site, now)).filter((value): value is number => value != null)
-  const extractionPct = extractionDone ? 100 : programs.length > 0 ? Math.min(...programs) : null
-  const nextExtractor = extractors
-    .filter((site) => site.expires && !(site.expired || Date.parse(site.expires) <= now))
-    .sort((a, b) => Date.parse(a.expires!) - Date.parse(b.expires!))[0]
-  const extractionDetail = extractionDone
-    ? extractors.length > 0
-      ? `${formatNum(extractors.length)} ${extractors.length === 1 ? 'extractor' : 'extractores'}`
-      : undefined
-    : (nextExtractor ? extractorState(nextExtractor)?.text : undefined)
-  const fillPct = destCap > 0 ? (destUsed / destCap) * 100 : 0
-  const destPct = fillGauge ? fillPct : arrivedPct
-  const arrived = arrivedPct >= 99.5
-  const factoryTone: StageTone = running.length === 0 ? (arrived ? 'idle' : 'stop') : 'run'
-  const factoryCenter = factories.length === 0 ? '—' : running.length === factories.length ? formatNum(factories.length) : `${formatNum(running.length)}/${formatNum(factories.length)}`
-  const factoryState = running.length > 0 ? 'Funcionando' : 'En espera...'
-  const factoryDetail =
-    factories.length === 0
-      ? undefined
-      : running.length === factories.length
-        ? `${formatNum(factories.length)} ${factories.length === 1 ? 'fábrica' : 'fábricas'}`
-        : running.length === 0
-          ? `${formatNum(factories.length)} ${factories.length === 1 ? 'fábrica' : 'fábricas'}`
-          : `${formatNum(running.length)} de ${formatNum(factories.length)}`
-  const storageName = (() => {
-    const names = new Set(storages.flatMap((site) => site.contents.map((item) => item.name)))
-    if (names.size === 0) return 'Vacío'
-    if (names.size === 1) return [...names][0]
-    return 'Mezcla'
-  })()
-
+  const flow = flowOf(body)
+  const terminalIds = new Set(flow.terminals.map((site) => site.id))
   const stages: ReactNode[] = []
-  if (extractors.length > 0) {
-    stages.push(
-      <Stage
-        key="extract"
-        tone={extractionDone ? 'done' : 'run'}
-        pct={extractionPct ?? 0}
-        center={extractionPct == null ? '…' : pctLabel(extractionPct)}
-        name="Extracción"
-        state={extractionDone ? 'Terminada' : 'En curso'}
-        detail={extractionDetail}
-      />
-    )
+
+  for (const col of flow.columns) {
+    const extractors = col.filter((site) => site.kind === 'extractor')
+    const factories = col.filter((site) => isFactory(site.kind))
+    const buffers = col.filter((site) => isBuffer(site.kind) && !terminalIds.has(site.id))
+
+    if (extractors.length > 0) {
+      const extractionDone = extractors.every((site) => site.expired || (site.expires != null && Date.parse(site.expires) <= now))
+      const programs = extractors.map((site) => programPct(site, now)).filter((value): value is number => value != null)
+      const extractionPct = extractionDone ? 100 : programs.length > 0 ? Math.min(...programs) : null
+      const nextExtractor = extractors
+        .filter((site) => site.expires && !(site.expired || Date.parse(site.expires) <= now))
+        .sort((a, b) => Date.parse(a.expires!) - Date.parse(b.expires!))[0]
+      stages.push(
+        <Stage
+          key={`extract-${extractors.map((site) => site.id).join('-')}`}
+          tone={extractionDone ? 'done' : 'run'}
+          pct={extractionPct ?? 0}
+          center={extractionPct == null ? '…' : pctLabel(extractionPct)}
+          name="Extracción"
+          state={extractionDone ? 'Terminada' : 'En curso'}
+          detail={
+            extractionDone ? countLabel(extractors.length, 'extractor', 'extractores') : nextExtractor ? extractorState(nextExtractor)?.text : undefined
+          }
+        />
+      )
+    }
+
+    if (factories.length > 0) {
+      const running = factories.filter(factoryReady)
+      const all = running.length === factories.length
+      stages.push(
+        <Stage
+          key={`factory-${factories.map((site) => site.id).join('-')}`}
+          tone={running.length > 0 ? 'run' : 'idle'}
+          pct={(running.length / factories.length) * 100}
+          center={all ? formatNum(factories.length) : `${formatNum(running.length)}/${formatNum(factories.length)}`}
+          name={factoryStageName(factories)}
+          state={running.length > 0 ? 'Funcionando' : 'En espera...'}
+          detail={all || running.length === 0 ? countLabel(factories.length, 'fábrica', 'fábricas') : `${formatNum(running.length)} de ${formatNum(factories.length)}`}
+        />
+      )
+    }
+
+    if (buffers.length > 0) {
+      const cap = buffers.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
+      const used = heldVolume(buffers)
+      const pct = cap > 0 ? (used / cap) * 100 : 0
+      stages.push(
+        <Stage
+          key={`buffer-${buffers.map((site) => site.id).join('-')}`}
+          tone={pct >= 85 ? 'hot' : 'hold'}
+          pct={pct}
+          center={pctLabel(pct)}
+          name={buffers.some((site) => site.kind === 'storage') ? 'Almacén' : 'Reserva'}
+          state={contentLabel(buffers)}
+          detail={cap > 0 ? `${formatVolume(used)} / ${formatVolume(cap)}` : formatVolume(used)}
+        />
+      )
+    }
   }
-  if (storages.length > 0) {
-    stages.push(
-      <Stage
-        key="storage"
-        tone={storagePct >= 85 ? 'hot' : 'hold'}
-        pct={storagePct}
-        center={pctLabel(storagePct)}
-        name={storages.some((site) => site.kind === 'storage') ? 'Almacén' : 'Reserva'}
-        state={storageName ?? 'Vacío'}
-        detail={formatVolume(storageUsed)}
-      />
-    )
-  }
-  if (factories.length > 0) {
-    stages.push(
-      <Stage
-        key="factory"
-        tone={factoryTone}
-        pct={factories.length === 0 ? 0 : (running.length / factories.length) * 100}
-        center={factoryCenter}
-        name="Fábricas"
-        state={factoryState}
-        detail={factoryDetail}
-      />
-    )
-  }
+
+  const goods = productHolds(flow.terminals, flow.products)
+  const destCap = flow.terminals.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
+  const destUsed = heldVolume(flow.terminals)
+  const productVolume = goods.reduce((sum, item) => sum + item.volume, 0)
+  const destPct = destCap > 0 ? (productVolume / destCap) * 100 : goods.length > 0 ? 100 : 0
+  const producers = flow.finalFactories.length > 0 ? flow.finalFactories : body.filter((site) => isFactory(site.kind))
+  const flowing =
+    producers.length > 0
+      ? producers.some((factory) => batchPossible(factory, body, new Set(), now))
+      : body.some((site) => extractorLive(site, now))
+  const objectiveState = !flowing ? 'Terminado' : goods.length === 1 ? goods[0]!.name : goods.length > 1 ? 'Llegado' : 'En curso'
+  const objectiveTone: StageTone = !flowing ? 'done' : 'run'
+  const objectiveName =
+    flow.terminals.length > 0 && flow.terminals.every((site) => site.kind === 'launchpad')
+      ? 'Launchpad'
+      : flow.terminals.length > 0 && flow.terminals.every((site) => site.kind === 'storage')
+        ? 'Almacén'
+        : 'Destino'
+
   stages.push(
-    <Stage
-      key="dest"
-      wide
-      tone={fillGauge ? (fillPct >= 85 ? 'hot' : 'hold') : arrived && goods.length > 0 ? 'complete' : goods.length > 0 ? 'arrive' : 'idle'}
-      pct={destPct}
-      center={pctLabel(destPct)}
-      name={onlyLaunchpads ? 'Launchpad' : 'Destino'}
-      state={goods.length > 0 ? 'Llegado' : 'Vacío'}
-      detail={goods.length === 0 ? 'Nada al final de la cadena' : undefined}
-    >
+    <Stage key="dest" wide tone={objectiveTone} pct={destPct} center={pctLabel(destPct)} name={objectiveName} state={objectiveState}>
       {goods.length > 0 && (
         <ul className="planet-goods">
           {goods.map((item) => (
@@ -494,8 +673,12 @@ function arrivedIsk(colonies: PlanetColony[]): number {
   let total = 0
   for (const colony of colonies) {
     for (const line of groups(colony.sites)) {
-      for (const site of chainEnds(line).terminals) {
-        for (const item of site.contents) total += item.value
+      const flow = flowOf(line)
+      for (const site of flow.terminals) {
+        for (const item of site.contents) {
+          if (flow.products.size > 0 && !flow.products.has(item.typeId)) continue
+          total += item.value
+        }
       }
     }
   }

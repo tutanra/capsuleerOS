@@ -10,6 +10,7 @@
   --dim: #7eb4cc;
   --cyan: #6ec8d6;
   --train: #c5ecff;
+  --blue: #7eb6ea;
   --green: #8ed07a;
   --red: #e17b7b;
   --font: "Rajdhani", "Segoe UI", sans-serif;
@@ -1251,6 +1252,7 @@ tr.training .train-pct { color: var(--train); }
 .planet-simple { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
 .planet-simple-line { width: 100%; }
 .planet-pipeline {
+  --planet-gauge: 84px;
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -1260,10 +1262,10 @@ tr.training .train-pct { color: var(--train); }
 }
 .planet-stage-wrap { display: flex; align-items: flex-start; }
 .planet-link {
-  width: 36px;
+  width: 22px;
   height: 2px;
-  margin-top: 47px;
-  flex: 0 0 36px;
+  margin-top: calc((var(--planet-gauge) - 2px) / 2);
+  flex: 0 0 22px;
   background: linear-gradient(90deg, rgba(224, 194, 122, 0.15), rgba(224, 194, 122, 0.75));
 }
 .planet-stage {
@@ -1271,20 +1273,20 @@ tr.training .train-pct { color: var(--train); }
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 132px;
+  width: 112px;
   text-align: center;
   gap: 2px;
 }
-.planet-stage.dest { width: 220px; }
-.planet-stage.run { --stage: var(--green); }
-.planet-stage.done { --stage: var(--red); }
-.planet-stage.hold { --stage: var(--gold); }
-.planet-stage.hot { --stage: var(--red); }
-.planet-stage.arrive { --stage: var(--cyan); }
-.planet-stage.complete { --stage: var(--green); }
-.planet-stage.idle { --stage: var(--dim); }
+.planet-stage.dest { width: 184px; }
+.planet-stage.run,
+.planet-stage.arrive,
+.planet-stage.complete { --stage: var(--blue); }
+.planet-stage.done,
 .planet-stage.stop { --stage: var(--red); }
-.planet-gauge { width: 96px; height: 96px; display: block; color: var(--stage); }
+.planet-stage.hold,
+.planet-stage.hot { --stage: var(--gold); }
+.planet-stage.idle { --stage: var(--dim); }
+.planet-gauge { width: var(--planet-gauge); height: var(--planet-gauge); display: block; color: var(--stage); }
 .planet-gauge .track { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 7; }
 .planet-gauge .value {
   fill: none;
@@ -1303,11 +1305,13 @@ tr.training .train-pct { color: var(--train); }
   font-weight: 500;
 }
 .planet-stage-name {
-  margin-top: 6px;
+  margin-top: 4px;
   color: var(--dim);
   font-size: var(--fs-ui);
   font-weight: 500;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  max-width: 100%;
   text-transform: uppercase;
 }
 .planet-stage-state {
@@ -1315,6 +1319,10 @@ tr.training .train-pct { color: var(--train); }
   font-style: normal;
   font-weight: 600;
   letter-spacing: 0.04em;
+}
+.planet-stage.dest .planet-stage-state {
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 .planet-stage small { color: var(--dim); letter-spacing: 0; }
 .planet-goods {
