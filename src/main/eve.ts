@@ -1685,21 +1685,73 @@ async function accessibleStructureOrders(
   }
 }
 
+const routeJumpCache = new Map<string, number | null>()
+const routeJumpInflight = new Map<string, Promise<number | null>>()
+
+function emptyStructureOrders(): { rows: RawMarketOrder[]; names: Map<number, string>; truncated: boolean; notice: string } {
+  return { rows: [], names: new Map(), truncated: false, notice: '' }
+}
+
+async function characterSolarSystem(characterId: number, token: string): Promise<number | null> {
+  const location = await optionalEsi<{ solar_system_id: number }>(`/characters/${characterId}/location/`, token)
+  return location?.solar_system_id ?? null
+}
+
+async function jumpsBetween(origin: number, destination: number): Promise<number | null> {
+  if (origin === destination) return 0
+  const key = `${origin}:${destination}`
+  if (routeJumpCache.has(key)) return routeJumpCache.get(key) ?? null
+  const pending = routeJumpInflight.get(key)
+  if (pending) return pending
+  const task = (async () => {
+    try {
+      const systems = await esi<number[]>(`/route/${origin}/${destination}/`)
+      const jumps = systems.length > 0 ? systems.length - 1 : null
+      routeJumpCache.set(key, jumps)
+      return jumps
+    } catch (error) {
+      if (error instanceof EsiStatusError && error.status === 404) routeJumpCache.set(key, null)
+      return null
+    }
+  })().finally(() => routeJumpInflight.delete(key))
+  routeJumpInflight.set(key, task)
+  return task
+}
+
+async function routeJumps(origin: number | null, destinations: number[]): Promise<Map<number, number | null>> {
+  const jumps = new Map<number, number | null>()
+  if (origin == null) return jumps
+  const targets = [...new Set(destinations)].filter((id) => id !== origin)
+  for (const id of destinations) {
+    if (id === origin) jumps.set(id, 0)
+  }
+  await mapPool(targets, 6, async (destination) => {
+    jumps.set(destination, await jumpsBetween(origin, destination))
+    return null
+  })
+  return jumps
+}
+
 export async function itemMarket(characterId: number, regionId: number, typeId: number): Promise<MarketBook> {
   const regionTask = (async () => {
     const targets = typeId === PLEX_TYPE_ID ? [PLEX_REGION_ID] : regionId === 0 ? await kSpaceRegions() : [regionId]
     return mapPool(targets, 24, (id) => regionOrders(id, typeId).catch(() => ({ rows: [], truncated: false, until: 0 })))
   })()
-  const structureTask = (async () => {
-    if (typeId === PLEX_TYPE_ID) return { rows: [] as RawMarketOrder[], names: new Map<number, string>(), truncated: false, notice: '' }
+  const characterTask = (async () => {
+    if (!Number.isInteger(characterId) || characterId <= 0) return { systemId: null as number | null, structures: emptyStructureOrders() }
     try {
       const token = await accessToken(characterId)
-      return await accessibleStructureOrders(characterId, regionId, typeId, token)
+      const [systemId, structures] = await Promise.all([
+        characterSolarSystem(characterId, token),
+        typeId === PLEX_TYPE_ID ? Promise.resolve(emptyStructureOrders()) : accessibleStructureOrders(characterId, regionId, typeId, token)
+      ])
+      return { systemId, structures }
     } catch {
-      return { rows: [] as RawMarketOrder[], names: new Map<number, string>(), truncated: false, notice: '' }
+      return { systemId: null as number | null, structures: emptyStructureOrders() }
     }
   })()
-  const [batches, structureResult] = await Promise.all([regionTask, structureTask])
+  const [batches, character] = await Promise.all([regionTask, characterTask])
+  const structureResult = character.structures
   const structureRows = structureResult.rows
   const structureNames = structureResult.names
   const structureTruncated = structureResult.truncated
@@ -1717,7 +1769,10 @@ export async function itemMarket(characterId: number, regionId: number, typeId: 
   const shown = [...shownSells, ...shownBuys]
   const stationIds = shown.map((row) => row.location_id).filter((id) => id < 1_000_000_000)
   const structureIds = [...new Set(shown.map((row) => row.location_id).filter((id) => id >= 1_000_000_000))]
-  const names = await namesOf([...stationIds, ...shown.map((row) => row.system_id)])
+  const [names, jumpsBySystem] = await Promise.all([
+    namesOf([...stationIds, ...shown.map((row) => row.system_id)]),
+    routeJumps(character.systemId, shown.map((row) => row.system_id))
+  ])
   const structures = new Map<number, string>(structureNames)
   const token = structureIds.some((id) => !structures.has(id)) ? await accessToken(characterId).catch(() => '') : ''
   await mapPool(
@@ -1740,7 +1795,8 @@ export async function itemMarket(characterId: number, regionId: number, typeId: 
       volume: row.volume_remain,
       location: placeLabel(place, system),
       range: orderRange(row.range),
-      expires: orderExpiry(row.issued, row.duration)
+      expires: orderExpiry(row.issued, row.duration),
+      jumps: jumpsBySystem.get(row.system_id) ?? null
     }
   }
   return {

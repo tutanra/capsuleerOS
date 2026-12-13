@@ -109,13 +109,19 @@ function groups(sites: PlanetSite[]): PlanetSite[][] {
 }
 
 
+function cardClass(site: PlanetSite, expired: boolean): string {
+  if (expired) return `planet-card ${site.kind} expired`
+  if (isFactory(site.kind)) return `planet-card ${site.kind} ${factoryReady(site) ? 'running' : 'stopped'}`
+  return `planet-card ${site.kind}`
+}
+
 function SiteCard({ site }: { site: PlanetSite }) {
   const state = extractorState(site)
   const icon = iconType(site)
   const used = site.contents.reduce((sum, item) => sum + item.volume, 0)
   const title = headline(site)
   return (
-    <article className={state?.expired ? `planet-card ${site.kind} expired` : `planet-card ${site.kind}`}>
+    <article className={cardClass(site, state?.expired ?? false)}>
       <p className="role">{roleLabel(site.kind)}</p>
       <h4>
         {icon != null && <TypeIcon typeId={icon} name={title} size={28} />}
@@ -462,7 +468,7 @@ function lineTitle(sites: PlanetSite[]): string {
   return 'Cadena'
 }
 
-type StageTone = 'run' | 'done' | 'hold' | 'hot' | 'arrive' | 'complete' | 'idle' | 'stop'
+type StageTone = 'run' | 'work' | 'done' | 'hold' | 'hot' | 'arrive' | 'complete' | 'idle' | 'stop'
 
 function Gauge({ pct, center, full }: { pct: number; center: string; full: boolean }) {
   const radius = 34
@@ -570,7 +576,7 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
       stages.push(
         <Stage
           key={`factory-${factories.map((site) => site.id).join('-')}`}
-          tone={running.length > 0 ? 'run' : 'idle'}
+          tone={running.length > 0 ? 'work' : 'stop'}
           pct={(running.length / factories.length) * 100}
           center={all ? formatNum(factories.length) : `${formatNum(running.length)}/${formatNum(factories.length)}`}
           name={factoryStageName(factories)}

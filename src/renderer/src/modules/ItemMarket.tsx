@@ -42,13 +42,14 @@ function BookTable({
   markCheapest: boolean
   loading: boolean
 }) {
-  const columns = buy ? 5 : 4
+  const columns = buy ? 6 : 5
   return (
     <table className="order-table dense">
       <thead>
         <tr>
           <th className="num">Cantidad</th>
           <th className="num">Precio</th>
+          <th className="num">Saltos</th>
           {buy && <th>Rango</th>}
           <th>Ubicación</th>
           <th>Expira en</th>
@@ -66,6 +67,7 @@ function BookTable({
             <td className="num">
               <Isk value={order.price} />
             </td>
+            <td className="num">{order.jumps == null ? '—' : formatNum(order.jumps)}</td>
             {buy && <td>{order.range}</td>}
             <td className="place" title={order.location}>
               {order.location}

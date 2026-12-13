@@ -1210,7 +1210,11 @@ tr.training .train-pct { color: var(--train); }
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(201, 164, 92, 0.38);
 }
-.planet-card.expired { border-color: rgba(214, 69, 69, 0.75); }
+.planet-card.expired,
+.planet-card.stopped { border-color: color-mix(in srgb, var(--red) 75%, transparent); }
+.planet-card.running { border-color: color-mix(in srgb, var(--green) 75%, transparent); }
+.planet-card.stopped .role { color: var(--red); }
+.planet-card.running .role { color: var(--green); }
 .planet-card .role {
   margin: 0;
   color: var(--dim);
@@ -1281,8 +1285,10 @@ tr.training .train-pct { color: var(--train); }
 .planet-stage.run,
 .planet-stage.arrive,
 .planet-stage.complete { --stage: var(--blue); }
+.planet-stage.work { --stage: var(--green); }
 .planet-stage.done,
 .planet-stage.stop { --stage: var(--red); }
+.planet-stage.stop .planet-gauge .track { stroke: color-mix(in srgb, var(--red) 55%, transparent); }
 .planet-stage.hold,
 .planet-stage.hot { --stage: var(--gold); }
 .planet-stage.idle { --stage: var(--dim); }

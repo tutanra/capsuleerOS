@@ -52,6 +52,8 @@ export type MarketBookOrder = {
   location: string
   range: string
   expires: string
+  /** Saltos desde el sistema del personaje. Null si no hay ruta. */
+  jumps: number | null
 }
 
 export type MarketDay = {
