@@ -25,6 +25,17 @@ export function schematicInputs(id: number): { typeId: number; qty: number }[] {
   return recipe.inputs.map((input) => ({ typeId: input.id, qty: input.qty }))
 }
 
+export function schematicOutput(id: number): { typeId: number; qty: number } | null {
+  const recipe = RECIPES[String(id)]
+  if (!recipe?.output) return null
+  return { typeId: recipe.output.id, qty: recipe.output.qty }
+}
+
+export function schematicCycle(id: number): number {
+  const recipe = RECIPES[String(id)]
+  return recipe?.cycle ?? 0
+}
+
 export type SimPin = {
   id: number
   kind: PlanetSiteKind

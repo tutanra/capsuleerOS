@@ -18,7 +18,7 @@ import type {
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
-import { projectContents, projectIncome, schematicInputs, schematicMaterials, type SimPin } from './planetSim'
+import { projectContents, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
 const BASE_ATTRIBUTE = 17
@@ -827,6 +827,8 @@ async function characterColonies(characterId: number, token: string): Promise<Pl
         const schematicId = pin.factory_details?.schematic_id ?? pin.schematic_id
         const schematic = schematicId ? schematics.get(schematicId) || undefined : undefined
         const inputs = schematicId != null ? schematicInputs(schematicId) : []
+        const output = schematicId != null ? schematicOutput(schematicId) : null
+        const cycle = schematicId != null ? schematicCycle(schematicId) : 0
         const contents = (projected.get(pin.pin_id) ?? [])
           .map((content) => ({
             typeId: content.typeId,
@@ -863,7 +865,9 @@ async function characterColonies(characterId: number, token: string): Promise<Pl
               }
             : {}),
           ...(schematic ? { schematic } : {}),
-          ...(inputs.length > 0 ? { schematicInputs: inputs } : {})
+          ...(inputs.length > 0 ? { schematicInputs: inputs } : {}),
+          ...(output ? { schematicOutput: output } : {}),
+          ...(cycle > 0 && kind !== 'extractor' ? { cycleTime: cycle } : {})
         }
         if (kind === 'command' && contents.length === 0 && site.routes.length === 0) return []
         return [site]

@@ -352,7 +352,15 @@ button.refresh-slot:hover { color: var(--gold); }
   text-align: center;
   text-transform: uppercase;
 }
-.neo-ver { margin-top: 8px; text-align: center; color: var(--dim); font-size: 11px; letter-spacing: 0.08em; }
+.neo-ver {
+  margin-top: 8px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
 .market-tools { display: flex; align-items: center; gap: 8px; }
 .view-toggle { display: flex; border: 1px solid rgba(201, 164, 92, 0.35); }
 .view-toggle button {
@@ -1331,6 +1339,11 @@ tr.training .train-pct { color: var(--train); }
   overflow-wrap: break-word;
 }
 .planet-stage small { color: var(--dim); letter-spacing: 0; }
+.planet-stage .planet-eta-at {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .planet-goods {
   display: flex;
   flex-direction: column;

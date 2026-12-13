@@ -536,8 +536,118 @@ function productHolds(sites: PlanetSite[], products: Map<number, string>): Plane
   )
 }
 
-function SimpleLine({ sites }: { sites: PlanetSite[] }) {
-  const now = Date.now()
+type ChainRecipe = {
+  key: string
+  rank: number
+  cycle: number
+  inputs: { typeId: number; qty: number }[]
+  output: { typeId: number; qty: number }
+}
+
+function recipeKey(site: PlanetSite): string | null {
+  const output = site.schematicOutput
+  const inputs = site.schematicInputs
+  if (!output || !inputs || inputs.length === 0) return null
+  return `${output.typeId}:${output.qty}:${inputs.map((input) => `${input.typeId}x${input.qty}`).join(',')}`
+}
+
+function factoryCycle(site: PlanetSite): number {
+  if (site.cycleTime != null && site.cycleTime > 0) return site.cycleTime
+  return site.kind === 'basic' ? 1800 : 3600
+}
+
+function chainRecipes(sites: PlanetSite[]): ChainRecipe[] {
+  const ranks = factoryRanks(sites)
+  const seen = new Set<string>()
+  const recipes: ChainRecipe[] = []
+  for (const site of sites) {
+    if (!isFactory(site.kind)) continue
+    const key = recipeKey(site)
+    const output = site.schematicOutput
+    const inputs = site.schematicInputs
+    if (!key || !output || !inputs) continue
+    if (seen.has(key)) continue
+    seen.add(key)
+    recipes.push({ key, rank: ranks.get(site.id) ?? 0, cycle: factoryCycle(site), inputs, output })
+  }
+  return recipes.sort((a, b) => a.rank - b.rank)
+}
+
+function colonyStock(sites: PlanetSite[]): Map<number, number> {
+  const stock = new Map<number, number>()
+  for (const site of sites) {
+    for (const item of site.contents) {
+      stock.set(item.typeId, (stock.get(item.typeId) ?? 0) + item.amount)
+    }
+  }
+  return stock
+}
+
+function convertStock(
+  stock: Map<number, number>,
+  recipes: ChainRecipe[]
+): { stock: Map<number, number>; batches: Map<string, number> } {
+  const next = new Map(stock)
+  const batches = new Map<string, number>()
+  for (const recipe of recipes) {
+    let count = Infinity
+    for (const input of recipe.inputs) {
+      count = Math.min(count, Math.floor((next.get(input.typeId) ?? 0) / input.qty))
+    }
+    if (!Number.isFinite(count) || count <= 0) continue
+    for (const input of recipe.inputs) {
+      next.set(input.typeId, (next.get(input.typeId) ?? 0) - count * input.qty)
+    }
+    next.set(recipe.output.typeId, (next.get(recipe.output.typeId) ?? 0) + count * recipe.output.qty)
+    batches.set(recipe.key, count)
+  }
+  return { stock: next, batches }
+}
+
+/** Producto final ya en el destino frente a lo que darían todos los materiales actuales. */
+function materialShare(sites: PlanetSite[], terminals: PlanetSite[], products: Map<number, string>): { arrived: number; potential: number } {
+  const arrived = productHolds(terminals, products).reduce((sum, item) => sum + item.amount, 0)
+  const converted = convertStock(colonyStock(sites), chainRecipes(sites)).stock
+  let potential = 0
+  if (products.size === 0) potential = arrived
+  else for (const typeId of products.keys()) potential += converted.get(typeId) ?? 0
+  return { arrived, potential }
+}
+
+/** Tiempo hasta fabricar lo que aún pueden dar los materiales actuales, al ritmo de las fábricas. */
+function drainEtaMs(sites: PlanetSite[]): number | null {
+  const recipes = chainRecipes(sites)
+  if (recipes.length === 0) return null
+  const counts = new Map<string, number>()
+  for (const site of sites) {
+    if (!isFactory(site.kind)) continue
+    const key = recipeKey(site)
+    if (!key) continue
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const { batches } = convertStock(colonyStock(sites), recipes)
+  let ms = 0
+  for (const recipe of recipes) {
+    const work = batches.get(recipe.key) ?? 0
+    const parallel = counts.get(recipe.key) ?? 0
+    if (work <= 0 || parallel <= 0 || recipe.cycle <= 0) continue
+    ms = Math.max(ms, (work / parallel) * recipe.cycle * 1000)
+  }
+  return ms > 0 ? ms : null
+}
+
+function formatRemain(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000))
+  if (minutes < 1) return '<1 min'
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = minutes % 60
+  if (days > 0) return hours > 0 ? `${days} d ${hours} h` : `${days} d`
+  if (hours > 0) return mins > 0 ? `${hours} h ${mins} min` : `${hours} h`
+  return `${mins} min`
+}
+
+function SimpleLine({ sites, now }: { sites: PlanetSite[]; now: number }) {
   const body = sites.filter((site) => site.kind !== 'command')
   const flow = flowOf(body)
   const terminalIds = new Set(flow.terminals.map((site) => site.id))
@@ -607,24 +717,45 @@ function SimpleLine({ sites }: { sites: PlanetSite[] }) {
   const goods = productHolds(flow.terminals, flow.products)
   const destCap = flow.terminals.reduce((sum, site) => sum + (site.capacity ?? 0), 0)
   const destUsed = heldVolume(flow.terminals)
-  const productVolume = goods.reduce((sum, item) => sum + item.volume, 0)
-  const destPct = destCap > 0 ? (productVolume / destCap) * 100 : goods.length > 0 ? 100 : 0
+  const share = materialShare(body, flow.terminals, flow.products)
   const producers = flow.finalFactories.length > 0 ? flow.finalFactories : body.filter((site) => isFactory(site.kind))
   const flowing =
     producers.length > 0
       ? producers.some((factory) => batchPossible(factory, body, new Set(), now))
       : body.some((site) => extractorLive(site, now))
-  const objectiveState = !flowing ? 'Terminado' : goods.length === 1 ? goods[0]!.name : goods.length > 1 ? 'Llegado' : 'En curso'
-  const objectiveTone: StageTone = !flowing ? 'done' : 'run'
+  const destPct = !flowing
+    ? share.arrived > 0
+      ? 100
+      : 0
+    : share.potential > 0
+      ? (share.arrived / share.potential) * 100
+      : 0
+  const objectiveState = !flowing ? 'Detenido' : goods.length === 1 ? goods[0]!.name : goods.length > 1 ? 'Llegado' : 'En curso'
+  const objectiveTone: StageTone = !flowing ? 'stop' : 'run'
   const objectiveName =
     flow.terminals.length > 0 && flow.terminals.every((site) => site.kind === 'launchpad')
       ? 'Launchpad'
       : flow.terminals.length > 0 && flow.terminals.every((site) => site.kind === 'storage')
         ? 'Almacén'
         : 'Destino'
+  const etaMs = flowing ? drainEtaMs(body) : null
+  const etaAt = etaMs != null ? now + etaMs : null
 
   stages.push(
-    <Stage key="dest" wide tone={objectiveTone} pct={destPct} center={pctLabel(destPct)} name={objectiveName} state={objectiveState}>
+    <Stage
+      key="dest"
+      wide
+      tone={objectiveTone}
+      pct={destPct}
+      center={pctLabel(destPct)}
+      name={objectiveName}
+      state={objectiveState}
+    >
+      {etaMs != null && etaAt != null && (
+        <small className="planet-eta-at" title="Estimado al ritmo actual de las fábricas">
+          {formatRemain(etaMs)} · {formatDotDateTime(etaAt)}
+        </small>
+      )}
       {goods.length > 0 && (
         <ul className="planet-goods">
           {goods.map((item) => (
@@ -769,7 +900,7 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
           {lines.map((sites) => (
             <div key={sites.map((site) => site.id).join('-')}>
               {lines.length > 1 && <p className="planet-stage-name">{lineTitle(sites)}</p>}
-              <SimpleLine sites={sites} />
+              <SimpleLine sites={sites} now={now} />
             </div>
           ))}
         </div>

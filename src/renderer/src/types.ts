@@ -199,6 +199,8 @@ export type PlanetSite = {
   schematic?: string
   /** Materiales por ciclo del esquema; si faltan, la fábrica no está fabricando. */
   schematicInputs?: { typeId: number; qty: number }[]
+  /** Producto por ciclo del esquema. */
+  schematicOutput?: { typeId: number; qty: number }
 }
 
 export type PlanetColony = {

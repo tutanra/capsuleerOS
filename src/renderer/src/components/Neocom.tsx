@@ -1,3 +1,5 @@
+import { version as packageVersion } from '../../../../package.json'
+import { useUpdate } from '../state/update'
 import { ModuleIcon } from './Icons'
 import { MODULES, NEOCOM, SYSTEM, UTILITIES, type ModuleId } from '../types'
 
@@ -23,6 +25,7 @@ function NeoButton({ id, active, onSelect }: { id: ModuleId; active: ModuleId; o
 }
 
 export function Neocom({ active, onSelect }: Props) {
+  const { version } = useUpdate()
   return (
     <nav className="neocom" aria-label="Módulos">
       {NEOCOM.map((id) => (
@@ -37,7 +40,7 @@ export function Neocom({ active, onSelect }: Props) {
       {SYSTEM.map((id) => (
         <NeoButton key={id} id={id} active={active} onSelect={onSelect} />
       ))}
-      <span className="neo-ver">0.1</span>
+      <span className="neo-ver">{version || packageVersion}</span>
     </nav>
   )
 }
