@@ -13,6 +13,10 @@ type CharacterContextValue = {
   reorder: (ids: string[]) => void
   adding: boolean
   setAdding: (open: boolean) => void
+  refreshingAuth: boolean
+  setRefreshingAuth: (open: boolean) => void
+  reauthorize: () => void
+  authGeneration: number
   loadingCharacters: boolean
   charactersReady: boolean
   refreshing: boolean
@@ -25,6 +29,8 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<CharacterProfile[]>([])
   const [id, setId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [refreshingAuth, setRefreshingAuth] = useState(false)
+  const [authGeneration, setAuthGeneration] = useState(0)
   const [loadingCharacters, setLoadingCharacters] = useState(false)
   const [charactersReady, setCharactersReady] = useState(false)
   const [refreshing, setRefreshing] = useState(() => Boolean(window.os?.listCharacters))
@@ -106,7 +112,17 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
       profile,
       select: setId,
       adding,
-      setAdding,
+      setAdding: (open: boolean) => {
+        if (open) setRefreshingAuth(false)
+        setAdding(open)
+      },
+      refreshingAuth,
+      setRefreshingAuth,
+      reauthorize: () => {
+        setAdding(false)
+        setRefreshingAuth(true)
+      },
+      authGeneration,
       loadingCharacters,
       charactersReady,
       refreshing,
@@ -118,6 +134,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
         editEpoch.current += 1
         setProfiles((current) => [created, ...current.filter((item) => item.id !== created.id)])
         setId(created.id)
+        setAuthGeneration((generation) => generation + 1)
       },
       remove: async (characterId: string) => {
         editEpoch.current += 1
@@ -135,7 +152,7 @@ export function CharacterProvider({ children }: { children: ReactNode }) {
         void window.os?.reorderCharacters(ids)
       }
     }),
-    [profiles, profile, adding, loadingCharacters, charactersReady, refreshing, refreshNow]
+    [profiles, profile, adding, refreshingAuth, authGeneration, loadingCharacters, charactersReady, refreshing, refreshNow]
   )
 
   return <CharacterContext.Provider value={value}>{children}</CharacterContext.Provider>

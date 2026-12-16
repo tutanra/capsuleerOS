@@ -19,7 +19,7 @@ import { MODULES, type ModuleId } from './types'
 
 export function App() {
   const [module, setModule] = useState<ModuleId>('overview')
-  const { profile, adding, setAdding, loadingCharacters, charactersReady } = useCharacter()
+  const { profile, adding, refreshingAuth, setAdding, setRefreshingAuth, loadingCharacters, charactersReady } = useCharacter()
   const needsCharacter = module !== 'settings' && module !== 'prices' && module !== 'wiki'
 
   return (
@@ -85,7 +85,15 @@ export function App() {
           </section>
         </main>
       </div>
-      {adding && <AddCharacter onClose={() => setAdding(false)} />}
+      {(adding || refreshingAuth) && (
+        <AddCharacter
+          mode={refreshingAuth ? 'refresh' : 'add'}
+          onClose={() => {
+            setAdding(false)
+            setRefreshingAuth(false)
+          }}
+        />
+      )}
     </div>
   )
 }

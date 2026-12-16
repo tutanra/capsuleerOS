@@ -12,7 +12,7 @@ type Props = {
 }
 
 export const Overview = memo(function Overview({ onOpen }: Props) {
-  const { profile } = useCharacter()
+  const { profile, reauthorize } = useCharacter()
   const now = useNow()
   if (!profile) return null
   const { character, trainingQueue, accelerator, multipilot } = profile
@@ -133,6 +133,11 @@ export const Overview = memo(function Overview({ onOpen }: Props) {
           <p className="note">
             {profile.notice ?? 'Personaje conectado con tu aplicación de EVE. Los datos de este panel salen de ESI.'}
           </p>
+          {profile.notice && (
+            <button type="button" onClick={reauthorize}>
+              Actualizar permisos
+            </button>
+          )}
         </section>
       </div>
     </div>

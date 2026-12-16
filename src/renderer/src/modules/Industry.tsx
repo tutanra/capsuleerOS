@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useState } from 'react'
 import { ClearableInput } from '../components/ClearableInput'
 import { Isk } from '../components/Isk'
 import { Spinner } from '../components/Spinner'
@@ -65,6 +65,8 @@ function buildJob(quote: IndustryQuote, runs: number) {
   const output = quote.productQuantity * Math.max(1, runs)
   const localValue = quote.productLocalPrice == null ? null : quote.productLocalPrice * output
   const referenceValue = quote.productReferencePrice == null ? null : quote.productReferencePrice * output
+  const localBuyValue = quote.productLocalBuyPrice == null ? null : quote.productLocalBuyPrice * output
+  const referenceBuyValue = quote.productReferenceBuyPrice == null ? null : quote.productReferenceBuyPrice * output
   const profit = (sale: number | null, cost: number | null) => (sale == null || cost == null ? null : sale - cost)
   return {
     materials,
@@ -77,6 +79,8 @@ function buildJob(quote: IndustryQuote, runs: number) {
     referenceValue,
     localProfit: profit(localValue, fullCost),
     referenceProfit: profit(referenceValue, fullCost),
+    localBuyProfit: profit(localBuyValue, fullCost),
+    referenceBuyProfit: profit(referenceBuyValue, fullCost),
     localStockProfit: profit(localValue, netCost),
     referenceStockProfit: profit(referenceValue, netCost)
   }
@@ -125,15 +129,15 @@ function DepthSide({
 
 const MIX_LIMIT = 3
 
-function costMix(materials: JobRow[], field: 'full' | 'local'): Array<{ name: string; value: number }> {
+function costMix(materials: JobRow[], field: 'full' | 'local'): Array<{ name: string; value: number; typeId: number | null }> {
   const priced = materials.flatMap((row) => {
     const value = row[field]
-    return value != null && value > 0 ? [{ name: row.name, value }] : []
+    return value != null && value > 0 ? [{ name: row.name, value, typeId: row.typeId }] : []
   })
   const ranked = [...priced].sort((a, b) => b.value - a.value)
-  const lead = ranked.slice(0, MIX_LIMIT)
+  const lead: Array<{ name: string; value: number; typeId: number | null }> = ranked.slice(0, MIX_LIMIT)
   const rest = ranked.slice(MIX_LIMIT).reduce((sum, row) => sum + row.value, 0)
-  if (rest > 0) lead.push({ name: 'Resto', value: rest })
+  if (rest > 0) lead.push({ name: 'Resto', value: rest, typeId: null })
   return lead
 }
 
@@ -142,20 +146,23 @@ function Bill({
   value,
   count,
   parts,
-  here = false
+  here = false,
+  open = false,
+  onOpen
 }: {
   place: string
   value: number | null
   count: number
-  parts: Array<{ name: string; value: number }>
+  parts: Array<{ name: string; value: number; typeId: number | null }>
   here?: boolean
+  open?: boolean
+  onOpen?: () => void
 }) {
   const lead = parts[0]
-  return (
-    <article
-      className={here ? 'ind-card ind-bill here' : 'ind-card ind-bill'}
-      title={value ? parts.map((part) => `${part.name} ${formatNum((part.value / value) * 100, 0)} %`).join(' · ') : undefined}
-    >
+  const className = `${here ? 'ind-card ind-bill here' : 'ind-card ind-bill'}${open ? ' open' : ''}`
+  const title = value ? parts.map((part) => `${part.name} ${formatNum((part.value / value) * 100, 0)} %`).join(' · ') : undefined
+  const body = (
+    <>
       <span className="ind-kicker">Coste en {place}</span>
       <Money value={value} />
       <small>
@@ -169,7 +176,133 @@ function Bill({
           ))}
         </span>
       )}
-    </article>
+    </>
+  )
+  if (!onOpen) {
+    return (
+      <article className={className} title={title}>
+        {body}
+      </article>
+    )
+  }
+  return (
+    <button type="button" data-order-book="" className={className} title={title ?? `Ver el precio de venta de cada material en ${place}`} aria-expanded={open} onClick={onOpen}>
+      {body}
+    </button>
+  )
+}
+
+type OrderBookTarget = {
+  key: string
+  typeId: number
+  title: string
+  place: string
+  station: boolean
+  system?: { regionId: number; systemId: number }
+}
+
+function OrderList({
+  title,
+  place,
+  station,
+  depth,
+  loading,
+  error,
+  onClose
+}: {
+  title: string
+  place: string
+  station: boolean
+  depth: IndustryDepth | null
+  loading: boolean
+  error: boolean
+  onClose: () => void
+}) {
+  return (
+    <>
+      <header>
+        <h3>
+          {title} en {place}
+        </h3>
+        <button type="button" aria-label="Cerrar órdenes" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      {!window.os?.hubDepth && <p className="ind-depth-foot">Vuelve a abrir la aplicación para leer las órdenes.</p>}
+      {window.os?.hubDepth && loading && !depth && (
+        <p className="loading-note">
+          <Spinner /> Leyendo órdenes…
+        </p>
+      )}
+      {error && !depth && <p className="ind-depth-foot">No se pudieron leer las órdenes.</p>}
+      {depth && (
+        <>
+          <div className="ind-depth-grid">
+            <DepthSide title="Venta" tone="sell" orders={depth.sells} count={depth.sellCount} volume={depth.sellVolume} />
+            <DepthSide title="Compra" tone="buy" orders={depth.buys} count={depth.buyCount} volume={depth.buyVolume} />
+          </div>
+          <p className="ind-depth-foot">
+            {depth.sells[0] && depth.buys[0] ? `Horquilla ${formatNum(depth.sells[0].price - depth.buys[0].price, 2)} ISK. ` : ''}
+            {depth.sellCount > depth.sells.length || depth.buyCount > depth.buys.length ? 'Hasta cinco por lado. ' : ''}
+            {depth.truncated ? 'El libro está recortado. ' : ''}
+            {station ? 'Solo esta estación.' : 'Órdenes públicas y de estructuras de este sistema.'}
+          </p>
+        </>
+      )}
+    </>
+  )
+}
+
+function CostDetail({
+  place,
+  rows,
+  field,
+  total,
+  onClose
+}: {
+  place: string
+  rows: JobRow[]
+  field: 'full' | 'local'
+  total: number | null
+  onClose: () => void
+}) {
+  const ranked = [...rows].sort((a, b) => (b[field] ?? -1) - (a[field] ?? -1) || a.name.localeCompare(b.name, 'es'))
+  return (
+    <>
+      <header>
+        <h3>Coste en {place}</h3>
+        <button type="button" aria-label="Cerrar coste" onClick={onClose}>
+          ×
+        </button>
+      </header>
+      <table className="ind-cost-table">
+        <thead>
+          <tr>
+            <th>Material</th>
+            <th className="num">Ud.</th>
+            <th className="num">Precio</th>
+            <th className="num">Coste</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ranked.map((row) => {
+            const price = field === 'full' ? row.referencePrice : row.localPrice
+            return (
+              <tr key={row.typeId}>
+                <td>{row.name}</td>
+                <td className="num">{formatNum(row.required)}</td>
+                <td className="num">{price == null ? '—' : <Isk value={price} />}</td>
+                <td className="num">{row[field] == null ? '—' : <Isk value={row[field]} />}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p className="ind-depth-foot">
+        Precio al que se vende cada material.
+        {total == null ? '' : <> Total <Isk value={total} />.</>}
+      </p>
+    </>
   )
 }
 
@@ -182,8 +315,18 @@ function Money({ value, signed = false }: { value: number | null; signed?: boole
   )
 }
 
+function BuyProfit({ value }: { value: number | null }) {
+  if (value == null) return null
+  return (
+    <span className={`ind-buy-profit${value >= 0 ? ' pos' : ' neg'}`} title="Beneficio vendiendo al mejor precio de compra">
+      <em>compra</em>
+      <Isk value={value} signed />
+    </span>
+  )
+}
+
 export const Industry = memo(function Industry() {
-  const profile = useCharacter().profile
+  const { profile, authGeneration, reauthorize } = useCharacter()
   const { referenceHub } = useSettings()
   const hubName = tradeHub(referenceHub).name
   const [catalog, setCatalog] = useState<IndustryCatalog | null>(null)
@@ -194,13 +337,12 @@ export const Industry = memo(function Industry() {
   const [quote, setQuote] = useState<IndustryQuote | null>(null)
   const [quoteKey, setQuoteKey] = useState<string | null>(null)
   const [quoteLoading, setQuoteLoading] = useState(false)
-  const [bookOpen, setBookOpen] = useState(false)
+  const [book, setBook] = useState<OrderBookTarget | null>(null)
+  const [costOpen, setCostOpen] = useState<'hub' | 'local' | null>(null)
   const [depth, setDepth] = useState<IndustryDepth | null>(null)
   const [depthKey, setDepthKey] = useState<string | null>(null)
   const [depthLoading, setDepthLoading] = useState(false)
   const [depthError, setDepthError] = useState(false)
-  const profitRef = useRef<HTMLButtonElement>(null)
-  const depthRef = useRef<HTMLDivElement>(null)
   const nav = usePaneWidth('capsuleeros.industryNav', 300, 220, 480)
   const characterId = profile ? characterIdOf(profile.id) : null
 
@@ -226,7 +368,7 @@ export const Industry = memo(function Industry() {
     return () => {
       cancel = true
     }
-  }, [characterId])
+  }, [characterId, authGeneration])
 
   const visible = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase('es')
@@ -286,22 +428,31 @@ export const Industry = memo(function Industry() {
   const hubMix = job ? costMix(job.materials, 'full') : []
   const localMix = job ? costMix(job.materials, 'local') : []
   const sameSystem = selected != null && selected.systemId === tradeHub(referenceHub).systemId
-  const away = job?.materials.some((row) => row.missing > 0 && row.elsewhereQty > 0) ?? false
-  const depthId = shown?.manufacturable ? `${shown.productTypeId}:${referenceHub}` : null
-  const depthShown = depth && depthKey === depthId ? depth : null
+  const depthShown = book && depthKey === book.key ? depth : null
+
+  function toggleBook(next: OrderBookTarget) {
+    setBook((current) => (current?.key === next.key ? null : next))
+    if (!next.key.startsWith('mat:')) setCostOpen(null)
+  }
+
+  function toggleCost(place: 'hub' | 'local') {
+    setCostOpen((current) => (current === place ? null : place))
+    setBook((current) => (current && !current.key.startsWith('mat:') ? null : current))
+  }
 
   useEffect(() => {
-    setBookOpen(false)
+    setBook(null)
+    setCostOpen(null)
   }, [selected?.id, referenceHub])
 
   useEffect(() => {
-    if (!bookOpen || !shown?.manufacturable || !window.os?.hubDepth) return
-    const key = `${shown.productTypeId}:${referenceHub}`
+    if (!book || !window.os?.hubDepth) return
+    const key = book.key
     let cancel = false
     setDepthLoading(true)
     setDepthError(false)
     void window.os
-      .hubDepth(shown.productTypeId, referenceHub)
+      .hubDepth(book.typeId, referenceHub, book.system, characterId ?? undefined)
       .then((result) => {
         if (cancel) return
         setDepth(result)
@@ -319,18 +470,22 @@ export const Industry = memo(function Industry() {
     return () => {
       cancel = true
     }
-  }, [bookOpen, referenceHub, shown])
+  }, [book, referenceHub, characterId])
 
   useEffect(() => {
-    if (!bookOpen) return
+    if (!book && !costOpen) return
+    const close = () => {
+      setBook(null)
+      setCostOpen(null)
+    }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setBookOpen(false)
+      if (event.key === 'Escape') close()
     }
     const onPointer = (event: PointerEvent) => {
       const target = event.target
-      if (!(target instanceof Node)) return
-      if (profitRef.current?.contains(target) || depthRef.current?.contains(target)) return
-      setBookOpen(false)
+      if (!(target instanceof Element)) return
+      if (target.closest('[data-order-book]')) return
+      close()
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('pointerdown', onPointer)
@@ -338,7 +493,7 @@ export const Industry = memo(function Industry() {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('pointerdown', onPointer)
     }
-  }, [bookOpen])
+  }, [book, costOpen])
 
   return (
     <div className="stack">
@@ -359,7 +514,16 @@ export const Industry = memo(function Industry() {
                 <Spinner /> Leyendo planos…
               </p>
             )}
-            {!loading && catalog?.notice && <p className="ind-warn">{catalog.notice}</p>}
+            {!loading && catalog?.notice && (
+              <div className="ind-warn">
+                <p>{catalog.notice}</p>
+                {/permiso|conect/i.test(catalog.notice) && (
+                  <button type="button" onClick={reauthorize}>
+                    Actualizar permisos
+                  </button>
+                )}
+              </div>
+            )}
             {!loading && catalog && !catalog.notice && visible.length === 0 && (
               <p className="empty">{query.trim() ? 'Ningún plano coincide.' : 'No hay blueprints en los assets.'}</p>
             )}
@@ -454,121 +618,123 @@ export const Industry = memo(function Industry() {
                 <>
                   <div className="ind-hero">
                     <div className="ind-costs">
-                      <Bill place={hubName} value={job.fullCost} count={job.materials.length} parts={hubMix} />
+                      <Bill
+                        place={hubName}
+                        value={job.fullCost}
+                        count={job.materials.length}
+                        parts={hubMix}
+                        open={costOpen === 'hub'}
+                        onOpen={() => toggleCost('hub')}
+                      />
                       {!sameSystem && (
-                        <Bill place={selected.system} value={job.systemCost} count={job.materials.length} parts={localMix} here />
+                        <Bill
+                          place={selected.system}
+                          value={job.systemCost}
+                          count={job.materials.length}
+                          parts={localMix}
+                          here
+                          open={costOpen === 'local'}
+                          onOpen={() => toggleCost('local')}
+                        />
                       )}
                     </div>
                     <div className="ind-gains">
-                    <article className={job.localProfit == null ? 'ind-card' : job.localProfit >= 0 ? 'ind-card pos' : 'ind-card neg'}>
+                    <div className="ind-profit">
+                    <button
+                      type="button"
+                      data-order-book=""
+                      className={
+                        job.localProfit == null
+                          ? book?.key === `local:${shown.productTypeId}`
+                            ? 'ind-card open'
+                            : 'ind-card'
+                          : `ind-card${job.localProfit >= 0 ? ' pos' : ' neg'}${book?.key === `local:${shown.productTypeId}` ? ' open' : ''}`
+                      }
+                      aria-expanded={book?.key === `local:${shown.productTypeId}`}
+                      title={`Ver órdenes de compra y venta en ${selected.system}`}
+                      onClick={() =>
+                        toggleBook({
+                          key: `local:${shown.productTypeId}`,
+                          typeId: shown.productTypeId,
+                          title: shown.productName,
+                          place: selected.system,
+                          station: false,
+                          system: { regionId: selected.regionId, systemId: selected.systemId }
+                        })
+                      }
+                    >
                       <span className="ind-kicker">Beneficio en {selected.system}</span>
-                      <Money value={job.localProfit} signed />
+                      <span className="ind-figures">
+                        <Money value={job.localProfit} signed />
+                        <BuyProfit value={job.localBuyProfit} />
+                      </span>
                       <small>
                         {job.localValue == null ? 'Sin órdenes de venta' : <>Valor <Isk value={job.localValue} /></>}
                         {margin(job.localProfit, job.localValue) ? ` · ${margin(job.localProfit, job.localValue)}` : ''}
                       </small>
-                    </article>
+                    </button>
+                    </div>
                     <div className="ind-profit">
                     <button
-                      ref={profitRef}
                       type="button"
+                      data-order-book=""
                       className={
                         job.referenceProfit == null
-                          ? bookOpen
+                          ? book?.key === `hub:${shown.productTypeId}`
                             ? 'ind-card open'
                             : 'ind-card'
-                          : `ind-card${job.referenceProfit >= 0 ? ' pos' : ' neg'}${bookOpen ? ' open' : ''}`
+                          : `ind-card${job.referenceProfit >= 0 ? ' pos' : ' neg'}${book?.key === `hub:${shown.productTypeId}` ? ' open' : ''}`
                       }
-                      aria-expanded={bookOpen}
+                      aria-expanded={book?.key === `hub:${shown.productTypeId}`}
                       aria-haspopup="dialog"
                       title={`Ver órdenes de compra y venta en ${hubName}`}
-                      onClick={() => setBookOpen((open) => !open)}
+                      onClick={() =>
+                        toggleBook({
+                          key: `hub:${shown.productTypeId}`,
+                          typeId: shown.productTypeId,
+                          title: shown.productName,
+                          place: hubName,
+                          station: true
+                        })
+                      }
                     >
                       <span className="ind-kicker">Beneficio en {hubName}</span>
-                      <Money value={job.referenceProfit} signed />
+                      <span className="ind-figures">
+                        <Money value={job.referenceProfit} signed />
+                        <BuyProfit value={job.referenceBuyProfit} />
+                      </span>
                       <small>
                         {job.referenceValue == null ? 'Sin órdenes de venta' : <>Valor <Isk value={job.referenceValue} /></>}
                         {margin(job.referenceProfit, job.referenceValue) ? ` · ${margin(job.referenceProfit, job.referenceValue)}` : ''}
                       </small>
                     </button>
-                  {bookOpen && (
-                    <div ref={depthRef} className="ind-depth" role="dialog" aria-label={`Órdenes en ${hubName}`}>
-                      <header>
-                        <h3>
-                          {shown.productName} en {hubName}
-                        </h3>
-                        <button type="button" aria-label="Cerrar órdenes" onClick={() => setBookOpen(false)}>
-                          ×
-                        </button>
-                      </header>
-                      {!window.os?.hubDepth && <p className="ind-depth-foot">Vuelve a abrir la aplicación para leer las órdenes.</p>}
-                      {window.os?.hubDepth && depthLoading && !depthShown && (
-                        <p className="loading-note">
-                          <Spinner /> Leyendo órdenes…
-                        </p>
-                      )}
-                      {depthError && !depthShown && <p className="ind-depth-foot">No se pudieron leer las órdenes.</p>}
-                      {depthShown && (
-                        <>
-                          <div className="ind-depth-grid">
-                            <DepthSide
-                              title="Venta"
-                              tone="sell"
-                              orders={depthShown.sells}
-                              count={depthShown.sellCount}
-                              volume={depthShown.sellVolume}
-                            />
-                            <DepthSide
-                              title="Compra"
-                              tone="buy"
-                              orders={depthShown.buys}
-                              count={depthShown.buyCount}
-                              volume={depthShown.buyVolume}
-                            />
-                          </div>
-                          <p className="ind-depth-foot">
-                            {depthShown.sells[0] && depthShown.buys[0]
-                              ? `Horquilla ${formatNum(depthShown.sells[0].price - depthShown.buys[0].price, 2)} ISK. `
-                              : ''}
-                            {depthShown.sellCount > depthShown.sells.length || depthShown.buyCount > depthShown.buys.length
-                              ? 'Hasta cinco por lado. '
-                              : ''}
-                            {depthShown.truncated ? 'El libro de la región está recortado.' : 'Solo esta estación.'}
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  )}
                     </div>
                     </div>
-                  </div>
-                  <p className="ind-stock">
-                    Con lo que hay en {selected.system}
-                    {job.referenceStockProfit == null ? (
-                      ': sin precio de venta'
-                    ) : (
-                      <>
-                        : <Isk value={job.referenceStockProfit} signed /> en {hubName}
-                        {job.localStockProfit != null && (
-                          <>
-                            {' '}
-                            · <Isk value={job.localStockProfit} signed /> aquí
-                          </>
-                        )}
-                        {job.netCost != null && (
-                          <>
-                            {' '}
-                            · coste <Isk value={job.netCost} />
-                          </>
-                        )}
-                      </>
+                    {costOpen && job && (
+                      <div className="ind-depth docked" data-order-book="" role="dialog" aria-label={`Coste en ${costOpen === 'hub' ? hubName : selected.system}`}>
+                        <CostDetail
+                          place={costOpen === 'hub' ? hubName : selected.system}
+                          rows={job.materials}
+                          field={costOpen === 'hub' ? 'full' : 'local'}
+                          total={costOpen === 'hub' ? job.fullCost : job.systemCost}
+                          onClose={() => setCostOpen(null)}
+                        />
+                      </div>
                     )}
-                    {away ? ' · lo de otros sistemas no cuenta' : ''}
-                    {' · '}
-                    {formatNum(job.output)} {job.output === 1 ? 'unidad' : 'unidades'}
-                    {shown.productQuantity > 1 ? `, ${formatNum(shown.productQuantity)} por tanda` : ''}
-                    . Antes de impuestos y comisiones.
-                  </p>
+                    {!costOpen && book && !book.key.startsWith('mat:') && (
+                      <div className="ind-depth docked" data-order-book="" role="dialog" aria-label={`Órdenes en ${book.place}`}>
+                        <OrderList
+                          title={book.title}
+                          place={book.place}
+                          station={book.station}
+                          depth={depthShown}
+                          loading={depthLoading}
+                          error={depthError}
+                          onClose={() => setBook(null)}
+                        />
+                      </div>
+                    )}
+                  </div>
                   <div className="ind-scroll">
                     <table className="skills-table dense">
                       <thead>
@@ -577,16 +743,30 @@ export const Industry = memo(function Industry() {
                           <th className="num">Ud.</th>
                           <th>Aquí</th>
                           <th>Otros sistemas</th>
-                          <th className="num">Precio {hubName}</th>
-                          <th className="num">Coste</th>
                         </tr>
                       </thead>
                       <tbody>
                         {job.materials.map((row) => {
                           const covered = row.required > 0 ? Math.min(100, (row.ownedHere / row.required) * 100) : 100
                           const useful = row.missing > 0 && row.elsewhereQty > 0
+                          const materialKey = `mat:${row.typeId}`
+                          const materialOpen = book?.key === materialKey
                           return (
-                            <tr key={row.typeId} className={row.missing === 0 ? 'ind-covered' : useful ? 'ind-gap' : undefined}>
+                            <Fragment key={row.typeId}>
+                            <tr
+                              data-order-book=""
+                              className={`${row.missing === 0 ? 'ind-covered' : useful ? 'ind-gap' : ''} ${materialOpen ? 'ind-row-open' : ''}`.trim()}
+                              title={`Ver órdenes de compra y venta de ${row.name} en ${hubName}`}
+                              onClick={() =>
+                                toggleBook({
+                                  key: materialKey,
+                                  typeId: row.typeId,
+                                  title: row.name,
+                                  place: hubName,
+                                  station: true
+                                })
+                              }
+                            >
                               <td>
                                 <span className="item-name ind-mat">
                                   <TypeIcon typeId={row.typeId} name={row.name} size={22} />
@@ -610,23 +790,25 @@ export const Industry = memo(function Industry() {
                               >
                                 {row.elsewhereQty === 0 ? '—' : formatNum(row.elsewhereQty)}
                               </td>
-                              <td
-                                className="num"
-                                title={row.localPrice == null ? undefined : `En ${selected.system}: ${formatNum(row.localPrice, 2)} ISK`}
-                              >
-                                {row.referencePrice == null ? '—' : <Isk value={row.referencePrice} />}
-                              </td>
-                              <td
-                                className="num"
-                                title={
-                                  row.net != null && row.full != null && row.missing !== row.required
-                                    ? `Con lo del sistema: ${formatNum(row.net, 2)} ISK`
-                                    : undefined
-                                }
-                              >
-                                {row.full == null ? '—' : <Isk value={row.full} />}
-                              </td>
                             </tr>
+                            {materialOpen && (
+                              <tr className="ind-book-row" data-order-book="">
+                                <td colSpan={4}>
+                                  <div className="ind-depth inline" role="dialog" aria-label={`Órdenes de ${row.name} en ${hubName}`}>
+                                    <OrderList
+                                      title={row.name}
+                                      place={hubName}
+                                      station
+                                      depth={depthShown}
+                                      loading={depthLoading}
+                                      error={depthError}
+                                      onClose={() => setBook(null)}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                            </Fragment>
                           )
                         })}
                       </tbody>

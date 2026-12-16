@@ -910,7 +910,7 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
 }
 
 export const Planetary = memo(function Planetary() {
-  const { profile, setAdding } = useCharacter()
+  const { profile, reauthorize } = useCharacter()
   useSettings().clockMode
   const now = useNow(60_000)
   const [colonies, setColonies] = useState<PlanetColony[] | null>(null)
@@ -965,6 +965,10 @@ export const Planetary = memo(function Planetary() {
     <div className="stack">
       <header className="stage-title">
         <span>Planetary</span>
+        <div className="stage-title-side">
+          <button type="button" className="title-action" onClick={reauthorize}>
+            Actualizar permisos
+          </button>
         {(incomePerHour != null || landed != null) && (
           <div className="inv-summary" aria-label="Ingreso proyectado y valor actual de las colonias">
             {incomePerHour != null && (
@@ -988,13 +992,11 @@ export const Planetary = memo(function Planetary() {
             )}
           </div>
         )}
+        </div>
       </header>
       {denied && (
         <div className="toolbar">
-          <span>Sin permiso</span>
-          <button type="button" onClick={() => setAdding(true)}>
-            Conectar de nuevo
-          </button>
+          <span>Sin permiso para leer las colonias</span>
         </div>
       )}
       <div className="pane grow">
@@ -1004,7 +1006,7 @@ export const Planetary = memo(function Planetary() {
           </p>
         )}
         {stale && (
-          <p className="empty">Reinicia capsuleerOS para leer lo que hay en cada instalación.</p>
+            <p className="empty">No se pudo leer el detalle de las colonias.</p>
         )}
         {colonies != null && colonies.length === 0 && !stale && (
           <p className="empty">

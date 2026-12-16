@@ -290,6 +290,8 @@ export type IndustryQuote = {
   materials: IndustryMaterial[]
   productReferencePrice: number | null
   productLocalPrice: number | null
+  productReferenceBuyPrice: number | null
+  productLocalBuyPrice: number | null
   referenceName: string
 }
 

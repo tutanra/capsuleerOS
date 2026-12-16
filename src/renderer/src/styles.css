@@ -506,8 +506,25 @@ tr.cheapest td { background: rgba(157, 206, 160, 0.14); }
 }
 .stage-title[hidden] { display: none; }
 .stage-body .stage-title { font-size: var(--fs-title); }
-.stage-title .inv-summary {
+.stage-title-side {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.stage-title .title-action {
+  flex: none;
+  border: 1px solid var(--gold);
+  background: transparent;
+  color: var(--gold);
+  padding: 4px 8px;
+  letter-spacing: 0.08em;
+  font-size: var(--fs-ui);
+}
+.stage-title .title-action:hover { color: var(--text); border-color: var(--text); }
+.stage-title .inv-summary {
+  margin-left: 0;
   flex-wrap: nowrap;
   justify-content: flex-end;
   min-width: 0;
@@ -1749,6 +1766,7 @@ tr.training .train-pct { color: var(--train); }
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+  align-items: stretch;
 }
 .ind-card {
   min-width: 0;
@@ -1757,14 +1775,26 @@ tr.training .train-pct { color: var(--train); }
   background: rgba(0, 0, 0, 0.22);
 }
 button.ind-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   width: 100%;
   text-align: left;
+}
+.ind-costs > .ind-card,
+.ind-profit > .ind-card {
+  height: auto;
+  flex: 1 1 auto;
 }
 button.ind-card:hover,
 button.ind-card.open {
   border-color: var(--cyan);
 }
-.ind-profit { position: relative; min-width: 0; }
+.ind-profit {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .ind-bill {
   position: relative;
   padding-bottom: 10px;
@@ -1812,6 +1842,9 @@ button.ind-card.open {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   font-size: var(--fs-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ind-card strong {
   display: block;
@@ -1819,13 +1852,51 @@ button.ind-card.open {
   font-size: 18px;
   font-weight: 600;
 }
-.ind-card small { display: block; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ind-stock {
-  margin: 0;
-  padding: 2px 12px 6px;
+.ind-figures {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 1px 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ind-figures strong { margin: 0; }
+.ind-buy-profit {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ind-buy-profit em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--dim);
-  font-size: var(--fs-ui);
-  line-height: 1.35;
+}
+.ind-card small { display: block; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+tr.ind-row-open td { background: rgba(110, 200, 214, 0.08); }
+tbody tr[data-order-book] { cursor: pointer; }
+.ind-book-row td { padding: 8px 10px 12px; background: transparent; cursor: default; }
+.ind-depth.inline,
+.ind-depth.docked {
+  position: static;
+  top: auto;
+  right: auto;
+  width: auto;
+  max-width: none;
+  box-shadow: none;
+}
+.ind-depth.docked { margin-top: 4px; }
+.ind-cost-table th,
+.ind-cost-table td { white-space: nowrap; }
+.ind-cost-table td:first-child {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ind-depth {
   position: absolute;
@@ -1921,11 +1992,27 @@ button.ind-card.open {
 .ind-card.pos .isk-amount { color: var(--green); }
 .ind-card.neg strong,
 .ind-card.neg .isk-amount { color: var(--red); }
+.ind-card .ind-buy-profit.pos,
+.ind-card .ind-buy-profit.pos .isk-amount { color: var(--green); }
+.ind-card .ind-buy-profit.neg,
+.ind-card .ind-buy-profit.neg .isk-amount { color: var(--red); }
 .ind-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0;
   padding: 4px 12px;
   background: rgba(224, 194, 122, 0.12);
   color: var(--gold);
+}
+.ind-warn p { margin: 0; }
+.ind-warn button {
+  flex: none;
+  border: 1px solid var(--gold);
+  background: transparent;
+  color: var(--gold);
+  padding: 4px 8px;
 }
 .ind-note {
   margin: 0;

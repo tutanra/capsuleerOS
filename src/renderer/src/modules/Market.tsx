@@ -66,7 +66,7 @@ function OrderTable({ orders, empty }: { orders: CharacterOrder[]; empty: string
 }
 
 export const Market = memo(function Market() {
-  const { profile, setAdding } = useCharacter()
+  const { profile, reauthorize } = useCharacter()
   useSettings().clockMode
   const [query, setQuery] = useState('')
   const orders = profile?.orders ?? []
@@ -99,8 +99,8 @@ export const Market = memo(function Market() {
           aria-label="Filtrar órdenes"
         />
         {denied && (
-          <button type="button" onClick={() => setAdding(true)}>
-            Conectar de nuevo
+          <button type="button" onClick={reauthorize}>
+            Actualizar permisos
           </button>
         )}
       </div>

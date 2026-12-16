@@ -4,10 +4,11 @@ import { Spinner } from './Spinner'
 import { useCharacter } from '../state/character'
 
 type Props = {
+  mode?: 'add' | 'refresh'
   onClose: () => void
 }
 
-export function AddCharacter({ onClose }: Props) {
+export function AddCharacter({ mode = 'add', onClose }: Props) {
   const { add } = useCharacter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -29,7 +30,7 @@ export function AddCharacter({ onClose }: Props) {
       await add()
       onClose()
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'No se pudo añadir el personaje.')
+      setError(caught instanceof Error ? caught.message : mode === 'refresh' ? 'No se pudieron actualizar los permisos.' : 'No se pudo añadir el personaje.')
       setBusy(false)
     }
   }
@@ -44,13 +45,15 @@ export function AddCharacter({ onClose }: Props) {
         }}
       >
         <header>
-          <h2 id="add-character-title">Añadir personaje</h2>
+          <h2 id="add-character-title">{mode === 'refresh' ? 'Actualizar permisos' : 'Añadir personaje'}</h2>
           <button type="button" onClick={onClose} aria-label="Cerrar" disabled={busy}>
             ×
           </button>
         </header>
         <p>
-          capsuleerOS usa su propia aplicación de EVE. El acceso es solo de lectura: no cambia habilidades, objetos, órdenes ni el monedero.
+          {mode === 'refresh'
+            ? 'EVE volverá a pedir acceso para este personaje. Acepta los permisos nuevos: al volver, planetary e industry se cargan sin reiniciar el programa.'
+            : 'capsuleerOS usa su propia aplicación de EVE. El acceso es solo de lectura: no cambia habilidades, objetos, órdenes ni el monedero.'}
         </p>
         <p className="dim scopes">{EVE_SCOPES.join('  ·  ')}</p>
         {error && <p className="form-error">{error}</p>}
@@ -60,7 +63,7 @@ export function AddCharacter({ onClose }: Props) {
             Cancelar
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? <span className="loading-note"><Spinner /> Esperando a EVE…</span> : 'Conectar personaje'}
+            {busy ? <span className="loading-note"><Spinner /> Esperando a EVE…</span> : mode === 'refresh' ? 'Actualizar personaje' : 'Conectar personaje'}
           </button>
         </div>
       </form>

@@ -1091,7 +1091,7 @@ async function buildProfile(accessToken: string, claims: EveClaims): Promise<Cha
     source: 'esi',
     notice:
       missing.length > 0
-        ? `Sin permiso de ESI para: ${[...new Set(missing)].join(', ')}. Añade esos scopes en la aplicación que ya tienes y vuelve a conectar el personaje.`
+        ? `Sin permiso de ESI para: ${[...new Set(missing)].join(', ')}. Actualiza los permisos del personaje y acepta el acceso nuevo.`
         : undefined,
     character: {
       name: claims.name,
@@ -1288,8 +1288,13 @@ async function login(): Promise<CharacterProfile> {
     })
   )
   const claims = await verifyAccessToken(tokens.access_token, EVE_CLIENT_ID)
-  const profile = await buildProfile(tokens.access_token, claims)
   const characterId = Number(claims.sub.split(':')[2])
+  if (Number.isFinite(characterId)) {
+    const until = Date.now() + Math.max(15_000, (tokens.expires_in || 1200) * 1000 - 30_000)
+    accessTokenCache.set(characterId, { token: tokens.access_token, until })
+    industrySnapshotCache.delete(characterId)
+  }
+  const profile = await buildProfile(tokens.access_token, claims)
   const store = readStore()
   const account: StoredAccount = {
     characterId,
@@ -1689,7 +1694,7 @@ async function accessibleStructureOrders(
     names,
     truncated: matched.length > chosen.length || books.some((book) => book.truncated),
     notice: books.some((book) => book.denied)
-      ? 'Para ver citadelas hay que conectar de nuevo y aceptar el permiso de mercados de estructuras.'
+      ? 'Para ver citadelas, actualiza los permisos del personaje y acepta el acceso de mercados de estructuras.'
       : ''
   }
 }
@@ -1962,12 +1967,15 @@ function blueprintTitle(name: string): string {
   return name.replace(/ blueprint$/i, '')
 }
 
-async function structureOrdersInSystem(characterId: number, systemId: number): Promise<Array<RawMarketOrder & { type_id: number }>> {
+async function structureOrdersInSystem(
+  characterId: number,
+  systemId: number
+): Promise<{ orders: Array<RawMarketOrder & { type_id: number }>; truncated: boolean }> {
   let token = ''
   try {
     token = await accessToken(characterId)
   } catch {
-    return []
+    return { orders: [], truncated: false }
   }
   const ids = await characterStructureIds(characterId, token)
   const located = (
@@ -1984,7 +1992,7 @@ async function structureOrdersInSystem(characterId: number, systemId: number): P
       denied: false
     }))
   )
-  return books.flatMap((book) => book.orders)
+  return { orders: books.flatMap((book) => book.orders), truncated: books.some((book) => book.truncated) }
 }
 
 function lowestSell(rows: RawMarketOrder[], match: (row: RawMarketOrder) => boolean): number | null {
@@ -1992,6 +2000,15 @@ function lowestSell(rows: RawMarketOrder[], match: (row: RawMarketOrder) => bool
   for (const row of rows) {
     if (row.is_buy_order || row.volume_remain <= 0 || !match(row)) continue
     if (best == null || row.price < best) best = row.price
+  }
+  return best
+}
+
+function highestBuy(rows: RawMarketOrder[], match: (row: RawMarketOrder) => boolean): number | null {
+  let best: number | null = null
+  for (const row of rows) {
+    if (row.is_buy_order !== true || row.volume_remain <= 0 || !match(row)) continue
+    if (best == null || row.price > best) best = row.price
   }
   return best
 }
@@ -2227,7 +2244,7 @@ async function industrySnapshot(characterId: number) {
     stock,
     blueprints,
     efficiencyKnown: bpIndex != null,
-    notice: bpIndex == null ? 'Vuelve a conectar el personaje para leer el ME. Mientras tanto el coste usa ME 0.' : null
+    notice: bpIndex == null ? 'Actualiza los permisos del personaje para leer el ME. Mientras tanto el coste usa ME 0.' : null
   }
   industrySnapshotCache.set(characterId, snapshot)
   return snapshot
@@ -2267,6 +2284,8 @@ export async function quoteIndustry(
     materials: [],
     productReferencePrice: null,
     productLocalPrice: null,
+    productReferenceBuyPrice: null,
+    productLocalBuyPrice: null,
     referenceName: hub.name
   }
   if (!Number.isInteger(characterId) || characterId <= 0 || !Number.isInteger(typeId) || typeId <= 0) return empty
@@ -2283,9 +2302,13 @@ export async function quoteIndustry(
   }
   const localRegion = systemId > 0 ? await regionOfSystem(systemId) : null
   const referenceRegion = (await regionOfSystem(hub.systemId)) ?? hub.regionId
-  const structureRows = systemId > 0 ? await structureOrdersInSystem(characterId, systemId).catch(() => []) : []
+  const structures =
+    systemId > 0
+      ? await structureOrdersInSystem(characterId, systemId).catch(() => ({ orders: [], truncated: false }))
+      : { orders: [], truncated: false }
+  const structureRows = structures.orders
   const typeIds = [bill.productTypeId, ...bill.materials.map((row) => row.typeId)]
-  const prices = new Map<number, { reference: number | null; local: number | null }>()
+  const prices = new Map<number, { reference: number | null; local: number | null; referenceBuy: number | null; localBuy: number | null }>()
   await mapPool(typeIds, 6, async (id) => {
     const referenceBook = await regionOrders(referenceRegion, id).catch(() => ({ rows: [] as RawMarketOrder[] }))
     const localBook =
@@ -2300,7 +2323,9 @@ export async function quoteIndustry(
     ]
     prices.set(id, {
       reference: lowestSell(referenceBook.rows, (row) => row.location_id === hub.stationId),
-      local: systemId > 0 ? lowestSell(localRows, (row) => row.system_id === systemId) : null
+      local: systemId > 0 ? lowestSell(localRows, (row) => row.system_id === systemId) : null,
+      referenceBuy: highestBuy(referenceBook.rows, (row) => row.location_id === hub.stationId),
+      localBuy: systemId > 0 ? highestBuy(localRows, (row) => row.system_id === systemId) : null
     })
     return null
   })
@@ -2315,6 +2340,8 @@ export async function quoteIndustry(
     referenceName: hub.name,
     productReferencePrice: product?.reference ?? null,
     productLocalPrice: product?.local ?? null,
+    productReferenceBuyPrice: product?.referenceBuy ?? null,
+    productLocalBuyPrice: product?.localBuy ?? null,
     materials: bill.materials.map((row) => {
       const bySystem = stock.get(row.typeId)
       const ownedHere = bySystem?.get(systemId)?.qty ?? 0
@@ -2339,21 +2366,15 @@ export async function quoteIndustry(
 
 const HUB_DEPTH_ROWS = 5
 
-export async function hubDepth(typeId: number, hubId: string): Promise<IndustryDepth> {
-  const hub = tradeHub(hubId)
-  const book = await regionOrders(hub.regionId, typeId).catch(() => ({
-    rows: [] as RawMarketOrder[],
-    truncated: false,
-    until: 0
-  }))
-  const atStation = book.rows.filter((row) => row.location_id === hub.stationId && row.volume_remain > 0)
-  const sells = atStation
+function depthBook(rows: RawMarketOrder[], truncated: boolean): IndustryDepth {
+  const live = rows.filter((row) => row.volume_remain > 0)
+  const sells = live
     .filter((row) => row.is_buy_order !== true)
     .sort((a, b) => a.price - b.price || b.volume_remain - a.volume_remain)
-  const buys = atStation
+  const buys = live
     .filter((row) => row.is_buy_order === true)
     .sort((a, b) => b.price - a.price || b.volume_remain - a.volume_remain)
-  const pack = (rows: RawMarketOrder[]) => rows.slice(0, HUB_DEPTH_ROWS).map((row) => ({ price: row.price, volume: row.volume_remain }))
+  const pack = (side: RawMarketOrder[]) => side.slice(0, HUB_DEPTH_ROWS).map((row) => ({ price: row.price, volume: row.volume_remain }))
   return {
     sells: pack(sells),
     buys: pack(buys),
@@ -2361,6 +2382,35 @@ export async function hubDepth(typeId: number, hubId: string): Promise<IndustryD
     buyCount: buys.length,
     sellVolume: sells.reduce((sum, row) => sum + row.volume_remain, 0),
     buyVolume: buys.reduce((sum, row) => sum + row.volume_remain, 0),
-    truncated: book.truncated
+    truncated
   }
+}
+
+export async function hubDepth(typeId: number, hubId: string): Promise<IndustryDepth> {
+  const hub = tradeHub(hubId)
+  const book = await regionOrders(hub.regionId, typeId).catch(() => ({
+    rows: [] as RawMarketOrder[],
+    truncated: false,
+    until: 0
+  }))
+  return depthBook(
+    book.rows.filter((row) => row.location_id === hub.stationId),
+    book.truncated
+  )
+}
+
+export async function systemDepth(characterId: number, typeId: number, systemId: number, regionHint = 0): Promise<IndustryDepth> {
+  const regionId = (systemId > 0 ? await regionOfSystem(systemId) : null) ?? (regionHint > 0 ? regionHint : null)
+  const [book, structures] = await Promise.all([
+    regionId
+      ? regionOrders(regionId, typeId).catch(() => ({ rows: [] as RawMarketOrder[], truncated: false, until: 0 }))
+      : Promise.resolve({ rows: [] as RawMarketOrder[], truncated: false, until: 0 }),
+    characterId > 0 && systemId > 0
+      ? structureOrdersInSystem(characterId, systemId).catch(() => ({ orders: [], truncated: false }))
+      : Promise.resolve({ orders: [], truncated: false })
+  ])
+  return depthBook(
+    [...book.rows.filter((row) => row.system_id === systemId), ...structures.orders.filter((row) => row.type_id === typeId)],
+    book.truncated || structures.truncated
+  )
 }

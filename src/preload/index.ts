@@ -25,7 +25,8 @@ const api = {
   listIndustry: (characterId: number) => ipcRenderer.invoke('industry:list', characterId) as Promise<IndustryCatalog>,
   quoteIndustry: (characterId: number, typeId: number, systemId: number, me: number | null, hubId: string) =>
     ipcRenderer.invoke('industry:quote', characterId, typeId, systemId, me, hubId) as Promise<IndustryQuote>,
-  hubDepth: (typeId: number, hubId: string) => ipcRenderer.invoke('industry:depth', typeId, hubId) as Promise<IndustryDepth>,
+  hubDepth: (typeId: number, hubId: string, system?: { regionId: number; systemId: number }, characterId?: number) =>
+    ipcRenderer.invoke('industry:depth', typeId, hubId, system, characterId) as Promise<IndustryDepth>,
   skillDescription: (typeId: number) =>
     ipcRenderer.invoke('skills:description', typeId) as Promise<{
       description: string
