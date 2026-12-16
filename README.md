@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.1.9**.
+La versión actual es la **0.2.0**.
 
-**[Descargar capsuleerOS 0.1.9](https://github.com/tutanra/capsuleerOS/releases/tag/v0.1.9)**
+**[Descargar capsuleerOS 0.2.0](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.0)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -19,7 +19,7 @@ En Windows, SmartScreen puede avisar la primera vez, porque el instalador no est
 
 ## La aplicación
 
-El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero y planetary. Debajo están las utilidades, que sirven igual para cualquiera: el buscador de precios y la UniWiki. Ajustes queda al final, bajo Sistema.
+El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero, industry y planetary. Debajo están las utilidades, que sirven igual para cualquiera: el buscador de precios y la UniWiki. Ajustes queda al final, bajo Sistema.
 
 ### Resumen
 
@@ -50,6 +50,14 @@ Las órdenes de compra y venta del propio personaje: precio, lo que queda por cu
 El saldo y el diario de movimientos: fecha, referencia, la otra parte del apunte, el importe y el saldo que quedó después.
 
 ![Saldo y diario del monedero](docs/images/monedero.png)
+
+### Industry
+
+Los planos que el personaje tiene en sus activos. Al elegir uno se ven los materiales, el coste de comprarlos en el mercado de referencia y en el sistema del plano, y el beneficio de vender lo fabricado. El beneficio principal no descuenta lo que el personaje ya tiene; eso aparece aparte. Si el plano está en una citadela a la que el personaje puede entrar, el coste del sistema usa esas órdenes.
+
+El cuadro de beneficio del mercado de referencia abre las órdenes de compra y venta de esa estación. Ese mercado se elige en Ajustes y, por defecto, es Jita 4-4.
+
+Para leer la eficiencia del plano hay que volver a conectar el personaje. Hasta entonces el coste usa ME 0.
 
 ### Planetary
 
@@ -87,6 +95,7 @@ Atajos a la wiki de EVE University. Anomalías que salen en el escáner, sin son
 - **Actualización.** Busca una versión nueva en GitHub. La búsqueda automática solo ocurre en la aplicación instalada.
 - **Escala de la interfaz.** Cambia el tamaño del entorno. El control se queda fijo al arrastrarlo, para que la ventana no se mueva.
 - **Zona horaria.** Las fechas de la cola, el mercado y el monedero pueden verse en hora EVE o en la hora local. El reloj de la barra sigue en hora EVE.
+- **Mercado de referencia.** Estación con la que Industry compara el coste y el beneficio. Por defecto, Jita 4-4.
 
 ![Ajustes de actualización, escala y zona horaria](docs/images/ajustes.png)
 
@@ -107,6 +116,7 @@ El acceso pedido es de lectura:
 - `esi-skills.read_skillqueue.v1`
 - `esi-wallet.read_character_wallet.v1`
 - `esi-assets.read_assets.v1`
+- `esi-characters.read_blueprints.v1`
 - `esi-location.read_location.v1`
 - `esi-location.read_ship_type.v1`
 - `esi-clones.read_clones.v1`
@@ -152,7 +162,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.1.9`. La siguiente tiene que ser mayor, por ejemplo `v0.1.10` si es un arreglo o `v0.2.0` si es un cambio más amplio.
+La última publicada es `v0.2.0`. La siguiente tiene que ser mayor, por ejemplo `v0.2.1` si es un arreglo o `v0.3.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 

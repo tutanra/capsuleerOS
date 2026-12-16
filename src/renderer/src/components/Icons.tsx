@@ -92,6 +92,16 @@ export function ModuleIcon({ id }: IconProps) {
     )
   }
 
+  if (id === 'industry') {
+    return (
+      <svg {...common}>
+        <path d="M6 4.5h9l3 3V19.5H6z" />
+        <path d="M15 4.5V8h3" />
+        <path d="M8.5 12h7M8.5 15.5h4.5" />
+      </svg>
+    )
+  }
+
   if (id === 'planetary') {
     return (
       <svg {...common}>

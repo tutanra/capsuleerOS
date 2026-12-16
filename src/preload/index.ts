@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { CharacterProfile, MarketBook, MarketDay, MarketTypeHit, PlanetColony } from '../renderer/src/types'
+import type { CharacterProfile, IndustryCatalog, IndustryDepth, IndustryQuote, MarketBook, MarketDay, MarketTypeHit, PlanetColony } from '../renderer/src/types'
 import type { UpdateState } from '../shared/update'
 
 const api = {
@@ -22,6 +22,10 @@ const api = {
     ipcRenderer.invoke('market:history', regionId, typeId) as Promise<MarketDay[]>,
   loadColonies: (characterId: number) =>
     ipcRenderer.invoke('planets:colonies', characterId) as Promise<PlanetColony[] | null>,
+  listIndustry: (characterId: number) => ipcRenderer.invoke('industry:list', characterId) as Promise<IndustryCatalog>,
+  quoteIndustry: (characterId: number, typeId: number, systemId: number, me: number | null, hubId: string) =>
+    ipcRenderer.invoke('industry:quote', characterId, typeId, systemId, me, hubId) as Promise<IndustryQuote>,
+  hubDepth: (typeId: number, hubId: string) => ipcRenderer.invoke('industry:depth', typeId, hubId) as Promise<IndustryDepth>,
   skillDescription: (typeId: number) =>
     ipcRenderer.invoke('skills:description', typeId) as Promise<{
       description: string

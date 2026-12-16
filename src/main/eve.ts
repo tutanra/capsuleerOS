@@ -12,12 +12,17 @@ import type {
   MarketBookOrder,
   MarketDay,
   MarketTypeHit,
+  IndustryBlueprint,
+  IndustryCatalog,
+  IndustryDepth,
+  IndustryQuote,
   Skill,
   SkillGroup,
   TrainingJob
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
+import { tradeHub } from '../shared/industry'
 import { projectContents, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
@@ -1926,5 +1931,436 @@ export async function skillDescription(typeId: number): Promise<SkillDescription
   } catch {
     skillDescriptionCache.set(typeId, empty)
     return empty
+  }
+}
+
+type EsiBlueprint = {
+  item_id: number
+  type_id: number
+  material_efficiency: number
+  time_efficiency: number
+  runs: number
+}
+
+type RawPlace = { systemId: number; regionId: number; placeName: string }
+
+type StockBook = Map<number, Map<number, { qty: number; system: string }>>
+
+type Bill = {
+  productTypeId: number
+  productName: string
+  productQuantity: number
+  materials: { typeId: number; name: string; quantity: number }[]
+}
+
+const systemNameCache = new Map<number, string>()
+const rawPlaceCache = new Map<string, { at: number; place: RawPlace | null }>()
+const billCache = new Map<number, { until: number; bill: Bill | null }>()
+const industrySnapshotCache = new Map<number, { at: number; stock: StockBook; blueprints: IndustryBlueprint[]; efficiencyKnown: boolean; notice: string | null }>()
+
+function blueprintTitle(name: string): string {
+  return name.replace(/ blueprint$/i, '')
+}
+
+async function structureOrdersInSystem(characterId: number, systemId: number): Promise<Array<RawMarketOrder & { type_id: number }>> {
+  let token = ''
+  try {
+    token = await accessToken(characterId)
+  } catch {
+    return []
+  }
+  const ids = await characterStructureIds(characterId, token)
+  const located = (
+    await mapPool(ids, 6, async (id) => {
+      const info = await describeStructure(id, token)
+      return info?.systemId === systemId ? { id, info } : null
+    })
+  ).filter((row): row is { id: number; info: StructureInfo } => row != null)
+  const books = await mapPool(located, 4, (row) =>
+    structureBook(row.id, row.info.systemId, token).catch(() => ({
+      until: 0,
+      orders: [] as StructureBook['orders'],
+      truncated: false,
+      denied: false
+    }))
+  )
+  return books.flatMap((book) => book.orders)
+}
+
+function lowestSell(rows: RawMarketOrder[], match: (row: RawMarketOrder) => boolean): number | null {
+  let best: number | null = null
+  for (const row of rows) {
+    if (row.is_buy_order || row.volume_remain <= 0 || !match(row)) continue
+    if (best == null || row.price < best) best = row.price
+  }
+  return best
+}
+
+async function rememberSystemNames(ids: number[]): Promise<void> {
+  const missing = [...new Set(ids.filter((id) => id > 0 && !systemNameCache.has(id)))]
+  if (missing.length === 0) return
+  const names = await namesOf(missing)
+  for (const id of missing) systemNameCache.set(id, names.get(id) ?? 'Sistema')
+}
+
+async function rawPlace(root: { kind: string; id: number }, token: string): Promise<RawPlace | null> {
+  const key = `${root.kind}:${root.id}`
+  const cached = rawPlaceCache.get(key)
+  if (cached && (cached.place || Date.now() - cached.at < 5 * 60_000)) return cached.place
+  let place: RawPlace | null = null
+  try {
+    if (root.kind === 'station') {
+      const station = await esi<{ name: string; system_id: number }>(`/universe/stations/${root.id}/`)
+      const regionId = await regionOfSystem(station.system_id)
+      if (regionId) place = { systemId: station.system_id, regionId, placeName: station.name }
+    } else if (root.kind === 'system') {
+      const regionId = await regionOfSystem(root.id)
+      if (regionId) place = { systemId: root.id, regionId, placeName: '' }
+    } else if (root.kind === 'structure') {
+      const row = await optionalEsi<{ name?: string; solar_system_id?: number }>(`/universe/structures/${root.id}/`, token)
+      if (row?.solar_system_id) {
+        const regionId = await regionOfSystem(row.solar_system_id)
+        if (regionId) place = { systemId: row.solar_system_id, regionId, placeName: row.name?.trim() || 'Estructura' }
+      }
+    }
+  } catch {
+    place = null
+  }
+  rawPlaceCache.set(key, { at: Date.now(), place })
+  return place
+}
+
+async function characterBlueprintIndex(characterId: number, token: string): Promise<Map<number, EsiBlueprint> | null> {
+  const loadPage = async (page: number) => {
+    const response = await fetch(`https://esi.evetech.net/latest/characters/${characterId}/blueprints/?page=${page}`, {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'capsuleerOS/0.1'
+      }
+    })
+    if (!response.ok) return { denied: true, rows: [] as EsiBlueprint[], pages: 1 }
+    const body = (await response.json()) as EsiBlueprint[]
+    return {
+      denied: false,
+      rows: Array.isArray(body) ? body : [],
+      pages: Number(response.headers.get('x-pages') ?? '1') || 1
+    }
+  }
+  const first = await loadPage(1)
+  if (first.denied) return null
+  const pageCount = Math.min(Math.max(first.pages, 1), 100)
+  const rest =
+    pageCount > 1
+      ? await mapPool(
+          Array.from({ length: pageCount - 1 }, (_, index) => index + 2),
+          4,
+          (page) => loadPage(page).catch(() => ({ denied: false, rows: [] as EsiBlueprint[], pages: 1 }))
+        )
+      : []
+  const index = new Map<number, EsiBlueprint>()
+  for (const row of [first.rows, ...rest.map((page) => page.rows)].flat()) {
+    if (typeof row.item_id === 'number') index.set(row.item_id, row)
+  }
+  return index
+}
+
+async function manufacturingBill(typeId: number): Promise<Bill | null> {
+  const cached = billCache.get(typeId)
+  const now = Date.now()
+  if (cached && cached.until > now) return cached.bill
+  try {
+    const response = await fetch(`https://www.fuzzwork.co.uk/blueprint/api/blueprint.php?typeid=${typeId}`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'capsuleerOS/0.1' }
+    })
+    if (!response.ok) throw new Error('bill')
+    const data = (await response.json()) as {
+      blueprintDetails?: { productTypeID?: number; productTypeName?: string; productQuantity?: number }
+      activityMaterials?: Record<string, { typeid: number; name: string; quantity: number }[]>
+    }
+    const rows = data.activityMaterials?.['1']
+    const productTypeId = data.blueprintDetails?.productTypeID
+    if (!rows?.length || !productTypeId) {
+      billCache.set(typeId, { until: now + 60_000, bill: null })
+      return null
+    }
+    const bill: Bill = {
+      productTypeId,
+      productName: data.blueprintDetails?.productTypeName || `Tipo ${productTypeId}`,
+      productQuantity:
+        data.blueprintDetails?.productQuantity && data.blueprintDetails.productQuantity > 0
+          ? data.blueprintDetails.productQuantity
+          : 1,
+      materials: rows
+        .filter((row) => row.quantity > 0 && row.typeid > 0)
+        .map((row) => ({ typeId: row.typeid, name: row.name, quantity: row.quantity }))
+    }
+    billCache.set(typeId, { until: now + 6 * 60 * 60 * 1000, bill })
+    return bill
+  } catch {
+    billCache.set(typeId, { until: now + 60_000, bill: null })
+    return null
+  }
+}
+
+async function industrySnapshot(characterId: number) {
+  const cached = industrySnapshotCache.get(characterId)
+  if (cached && Date.now() - cached.at < 60_000) return cached
+  const token = await accessToken(characterId)
+  const [assets, bpIndex] = await Promise.all([
+    characterAssets(characterId, token),
+    characterBlueprintIndex(characterId, token)
+  ])
+  if (!assets) {
+    return {
+      at: 0,
+      stock: new Map() as StockBook,
+      blueprints: [] as IndustryBlueprint[],
+      efficiencyKnown: false,
+      notice: 'Sin permiso para leer los assets.'
+    }
+  }
+  const names = await namesOf(assets.map((asset) => asset.type_id))
+  const byItem = new Map<number, EsiAsset>()
+  for (const asset of assets) {
+    if (typeof asset.item_id === 'number') byItem.set(asset.item_id, asset)
+  }
+  const roots = new Map<string, { kind: string; id: number }>()
+  for (const asset of assets) {
+    const root = assetRoot(asset, byItem)
+    roots.set(`${root.kind}:${root.id}`, root)
+  }
+  const resolved = new Map<string, RawPlace>()
+  await mapPool([...roots.values()], 6, async (root) => {
+    const place = await rawPlace(root, token)
+    if (place) resolved.set(`${root.kind}:${root.id}`, place)
+    return null
+  })
+  await rememberSystemNames([...resolved.values()].map((place) => place.systemId))
+  for (const place of resolved.values()) {
+    if (!place.placeName) place.placeName = systemNameCache.get(place.systemId) ?? 'Sistema'
+  }
+
+  const stock: StockBook = new Map()
+  const groups = new Map<string, {
+    typeId: number
+    name: string
+    copy: boolean
+    me: number | null
+    te: number | null
+    count: number
+    runs: number | null
+    places: Set<string>
+    systemId: number
+    system: string
+    regionId: number
+  }>()
+
+  for (const asset of assets) {
+    const root = assetRoot(asset, byItem)
+    const place = resolved.get(`${root.kind}:${root.id}`)
+    if (!place) continue
+    const system = systemNameCache.get(place.systemId) ?? 'Sistema'
+    const typeName = names.get(asset.type_id) ?? ''
+    const blueprint = typeName.endsWith(' Blueprint') || asset.is_blueprint_copy === true
+    const qty = asset.quantity > 0 ? asset.quantity : 1
+    if (!blueprint) {
+      let bySystem = stock.get(asset.type_id)
+      if (!bySystem) {
+        bySystem = new Map()
+        stock.set(asset.type_id, bySystem)
+      }
+      const current = bySystem.get(place.systemId)
+      if (current) current.qty += qty
+      else bySystem.set(place.systemId, { qty, system })
+      continue
+    }
+    const record = typeof asset.item_id === 'number' ? bpIndex?.get(asset.item_id) : undefined
+    const copy = record ? record.runs !== -1 : asset.is_blueprint_copy === true
+    const meValue = record?.material_efficiency
+    const teValue = record?.time_efficiency
+    const me = typeof meValue === 'number' ? meValue : null
+    const te = typeof teValue === 'number' ? teValue : null
+    const runs = record && record.runs >= 0 ? record.runs : null
+    const key = `${asset.type_id}:${place.systemId}:${me ?? 'x'}:${copy ? 1 : 0}`
+    const group = groups.get(key) ?? {
+      typeId: asset.type_id,
+      name: blueprintTitle(typeName || `Tipo ${asset.type_id}`),
+      copy,
+      me,
+      te,
+      count: 0,
+      runs: null,
+      places: new Set<string>(),
+      systemId: place.systemId,
+      system,
+      regionId: place.regionId
+    }
+    group.count += qty
+    group.places.add(place.placeName)
+    if (runs != null) group.runs = (group.runs ?? 0) + runs
+    groups.set(key, group)
+  }
+
+  const blueprints = [...groups.entries()]
+    .map(([id, group]) => {
+      const places = [...group.places].sort((a, b) => a.localeCompare(b, 'es'))
+      return {
+        id,
+        typeId: group.typeId,
+        name: group.name,
+        copy: group.copy,
+        me: group.me,
+        te: group.te,
+        count: group.count,
+        runs: group.runs,
+        location: places.length <= 1 ? (places[0] ?? group.system) : `${places[0]} +${places.length - 1}`,
+        systemId: group.systemId,
+        system: group.system,
+        regionId: group.regionId
+      }
+    })
+    .sort((a, b) => a.system.localeCompare(b.system, 'es') || a.name.localeCompare(b.name, 'es') || Number(a.copy) - Number(b.copy))
+
+  const snapshot = {
+    at: Date.now(),
+    stock,
+    blueprints,
+    efficiencyKnown: bpIndex != null,
+    notice: bpIndex == null ? 'Vuelve a conectar el personaje para leer el ME. Mientras tanto el coste usa ME 0.' : null
+  }
+  industrySnapshotCache.set(characterId, snapshot)
+  return snapshot
+}
+
+export async function listIndustry(characterId: number): Promise<IndustryCatalog> {
+  if (!Number.isInteger(characterId) || characterId <= 0) {
+    return { blueprints: [], efficiencyKnown: false, notice: 'Personaje no válido.' }
+  }
+  try {
+    const snapshot = await industrySnapshot(characterId)
+    return {
+      blueprints: snapshot.blueprints,
+      efficiencyKnown: snapshot.efficiencyKnown,
+      notice: snapshot.notice
+    }
+  } catch {
+    return { blueprints: [], efficiencyKnown: false, notice: 'No se pudo leer el inventario.' }
+  }
+}
+
+export async function quoteIndustry(
+  characterId: number,
+  typeId: number,
+  systemId: number,
+  me: number | null,
+  hubId: string
+): Promise<IndustryQuote> {
+  const hub = tradeHub(hubId)
+  const empty: IndustryQuote = {
+    manufacturable: false,
+    notice: 'No se ha podido leer la lista de materiales.',
+    productTypeId: 0,
+    productName: '',
+    productQuantity: 1,
+    me: null,
+    materials: [],
+    productReferencePrice: null,
+    productLocalPrice: null,
+    referenceName: hub.name
+  }
+  if (!Number.isInteger(characterId) || characterId <= 0 || !Number.isInteger(typeId) || typeId <= 0) return empty
+  const level = me != null && Number.isFinite(me) ? Math.min(20, Math.max(0, Math.round(me))) : null
+  const bill = await manufacturingBill(typeId)
+  if (!bill) {
+    return { ...empty, me: level, notice: 'Este plano no tiene una fabricación.' }
+  }
+  let stock: StockBook = new Map()
+  try {
+    stock = (await industrySnapshot(characterId)).stock
+  } catch {
+    stock = new Map()
+  }
+  const localRegion = systemId > 0 ? await regionOfSystem(systemId) : null
+  const referenceRegion = (await regionOfSystem(hub.systemId)) ?? hub.regionId
+  const structureRows = systemId > 0 ? await structureOrdersInSystem(characterId, systemId).catch(() => []) : []
+  const typeIds = [bill.productTypeId, ...bill.materials.map((row) => row.typeId)]
+  const prices = new Map<number, { reference: number | null; local: number | null }>()
+  await mapPool(typeIds, 6, async (id) => {
+    const referenceBook = await regionOrders(referenceRegion, id).catch(() => ({ rows: [] as RawMarketOrder[] }))
+    const localBook =
+      localRegion && localRegion !== referenceRegion
+        ? await regionOrders(localRegion, id).catch(() => ({ rows: [] as RawMarketOrder[] }))
+        : localRegion
+          ? referenceBook
+          : null
+    const localRows = [
+      ...(localBook?.rows ?? []),
+      ...structureRows.filter((row) => row.type_id === id)
+    ]
+    prices.set(id, {
+      reference: lowestSell(referenceBook.rows, (row) => row.location_id === hub.stationId),
+      local: systemId > 0 ? lowestSell(localRows, (row) => row.system_id === systemId) : null
+    })
+    return null
+  })
+  const product = prices.get(bill.productTypeId)
+  return {
+    manufacturable: true,
+    notice: null,
+    productTypeId: bill.productTypeId,
+    productName: bill.productName,
+    productQuantity: bill.productQuantity,
+    me: level,
+    referenceName: hub.name,
+    productReferencePrice: product?.reference ?? null,
+    productLocalPrice: product?.local ?? null,
+    materials: bill.materials.map((row) => {
+      const bySystem = stock.get(row.typeId)
+      const ownedHere = bySystem?.get(systemId)?.qty ?? 0
+      const elsewhere = [...(bySystem?.entries() ?? [])]
+        .filter(([id, entry]) => id !== systemId && entry.qty > 0)
+        .map(([, entry]) => entry)
+        .sort((a, b) => b.qty - a.qty || a.system.localeCompare(b.system, 'es'))
+        .slice(0, 8)
+      const price = prices.get(row.typeId)
+      return {
+        typeId: row.typeId,
+        name: row.name,
+        base: row.quantity,
+        ownedHere,
+        elsewhere,
+        referencePrice: price?.reference ?? null,
+        localPrice: price?.local ?? null
+      }
+    })
+  }
+}
+
+const HUB_DEPTH_ROWS = 5
+
+export async function hubDepth(typeId: number, hubId: string): Promise<IndustryDepth> {
+  const hub = tradeHub(hubId)
+  const book = await regionOrders(hub.regionId, typeId).catch(() => ({
+    rows: [] as RawMarketOrder[],
+    truncated: false,
+    until: 0
+  }))
+  const atStation = book.rows.filter((row) => row.location_id === hub.stationId && row.volume_remain > 0)
+  const sells = atStation
+    .filter((row) => row.is_buy_order !== true)
+    .sort((a, b) => a.price - b.price || b.volume_remain - a.volume_remain)
+  const buys = atStation
+    .filter((row) => row.is_buy_order === true)
+    .sort((a, b) => b.price - a.price || b.volume_remain - a.volume_remain)
+  const pack = (rows: RawMarketOrder[]) => rows.slice(0, HUB_DEPTH_ROWS).map((row) => ({ price: row.price, volume: row.volume_remain }))
+  return {
+    sells: pack(sells),
+    buys: pack(buys),
+    sellCount: sells.length,
+    buyCount: buys.length,
+    sellVolume: sells.reduce((sum, row) => sum + row.volume_remain, 0),
+    buyVolume: buys.reduce((sum, row) => sum + row.volume_remain, 0),
+    truncated: book.truncated
   }
 }

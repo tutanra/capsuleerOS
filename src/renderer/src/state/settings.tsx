@@ -1,9 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { setClockMode, type ClockMode } from '../lib/format'
+import { DEFAULT_TRADE_HUB, tradeHub, type TradeHubId } from '../../../shared/industry'
 
 const SCALE_KEY = 'capsuleeros.uiScale'
 const SCALE_BASE_KEY = 'capsuleeros.uiScaleBase'
 const CLOCK_KEY = 'capsuleeros.clockMode'
+const HUB_KEY = 'capsuleeros.referenceHub'
 export const UI_SCALE_MIN = 0.75
 export const UI_SCALE_MAX = 1.5
 export const UI_SCALE_STEP = 0.05
@@ -17,6 +19,8 @@ type SettingsContextValue = {
   setUiScale: (scale: number) => void
   clockMode: ClockMode
   setClockModePref: (mode: ClockMode) => void
+  referenceHub: TradeHubId
+  setReferenceHub: (id: string) => void
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null)
@@ -53,6 +57,14 @@ function readStoredScale(): number {
   }
 }
 
+function readStoredHub(): TradeHubId {
+  try {
+    return tradeHub(localStorage.getItem(HUB_KEY) ?? DEFAULT_TRADE_HUB).id
+  } catch {
+    return DEFAULT_TRADE_HUB
+  }
+}
+
 function readStoredClockMode(): ClockMode {
   try {
     const raw = localStorage.getItem(CLOCK_KEY)
@@ -71,6 +83,7 @@ function applyScale(scale: number): void {
 
 const initialScale = typeof document === 'undefined' ? UI_SCALE_DEFAULT : readStoredScale()
 const initialClock = typeof document === 'undefined' ? CLOCK_MODE_DEFAULT : readStoredClockMode()
+const initialHub = typeof document === 'undefined' ? DEFAULT_TRADE_HUB : readStoredHub()
 if (typeof document !== 'undefined') {
   applyScale(initialScale)
   setClockMode(initialClock)
@@ -79,6 +92,7 @@ if (typeof document !== 'undefined') {
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [uiScale, setUiScaleState] = useState(initialScale)
   const [clockMode, setClockModeState] = useState<ClockMode>(initialClock)
+  const [referenceHub, setReferenceHubState] = useState<TradeHubId>(initialHub)
 
   useEffect(() => {
     applyScale(uiScale)
@@ -109,9 +123,19 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const setReferenceHub = (id: string) => {
+    const next = tradeHub(id).id
+    setReferenceHubState(next)
+    try {
+      localStorage.setItem(HUB_KEY, next)
+    } catch {
+      // ignore
+    }
+  }
+
   const value = useMemo(
-    () => ({ uiScale, setUiScale, clockMode, setClockModePref }),
-    [uiScale, clockMode]
+    () => ({ uiScale, setUiScale, clockMode, setClockModePref, referenceHub, setReferenceHub }),
+    [uiScale, clockMode, referenceHub]
   )
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>

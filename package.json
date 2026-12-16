@@ -1,8 +1,8 @@
 {
   "name": "capsuleeros",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "private": true,
-  "description": "Companion de EVE Online para habilidades, mercado, inventario y monedero",
+  "description": "Companion de EVE Online para habilidades, mercado, inventario, industry y monedero",
   "repository": {
     "type": "git",
     "url": "https://github.com/tutanra/capsuleerOS.git"

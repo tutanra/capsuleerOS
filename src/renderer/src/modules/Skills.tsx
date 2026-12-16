@@ -31,26 +31,68 @@ type Projected = {
   finishAt: number | null
 }
 
-function projectQueue(jobs: TrainingJob[], extraSp: number, now = Date.now()): { rows: Projected[]; leftover: number } {
+function jobKey(job: TrainingJob): string {
+  return `${job.typeId ?? job.name}:${job.from}:${job.to}`
+}
+
+/** Duración propia de cada trabajo, en el orden real de la cola. */
+function durationPool(jobs: TrainingJob[], now: number): Map<string, (number | null)[]> {
   let previousFinish = now
-  const durations = jobs.map((job) => {
-    if (!job.finishAt) return null
-    const finish = new Date(job.finishAt).getTime()
-    if (Number.isNaN(finish)) return null
-    const duration = Math.max(0, finish - previousFinish)
-    previousFinish = finish
-    return duration
-  })
+  const pool = new Map<string, (number | null)[]>()
+  for (const job of jobs) {
+    let duration: number | null = null
+    if (job.finishAt) {
+      const finish = new Date(job.finishAt).getTime()
+      if (!Number.isNaN(finish)) {
+        duration = Math.max(0, finish - previousFinish)
+        previousFinish = finish
+      }
+    }
+    const key = jobKey(job)
+    const list = pool.get(key) ?? []
+    list.push(duration)
+    pool.set(key, list)
+  }
+  return pool
+}
+
+function orderJobs(jobs: TrainingJob[], order: string[] | null): TrainingJob[] {
+  if (!order || order.length === 0) return jobs
+  const pending = new Map<string, TrainingJob[]>()
+  for (const job of jobs) {
+    const key = jobKey(job)
+    const list = pending.get(key) ?? []
+    list.push(job)
+    pending.set(key, list)
+  }
+  const ordered: TrainingJob[] = []
+  for (const key of order) {
+    const list = pending.get(key)
+    const job = list?.shift()
+    if (job) ordered.push(job)
+  }
+  for (const list of pending.values()) ordered.push(...list)
+  return ordered
+}
+
+function projectQueue(
+  jobs: TrainingJob[],
+  extraSp: number,
+  durations: Map<string, (number | null)[]>,
+  now = Date.now()
+): { rows: Projected[]; leftover: number } {
+  const pools = new Map<string, (number | null)[]>()
+  for (const [key, list] of durations) pools.set(key, [...list])
 
   let budget = Math.max(0, extraSp)
   let cursor = now
   let clockKnown = true
-  const rows = jobs.map((job, index) => {
+  const rows = jobs.map((job) => {
     const need = Math.max(0, job.remainingSp ?? 0)
     const covered = Math.min(budget, need)
     budget -= covered
     const left = need - covered
-    const duration = durations[index]
+    const duration = pools.get(jobKey(job))?.shift() ?? null
     let finishAt: number | null = null
     if (need === 0) {
       if (clockKnown && duration != null) cursor += duration
@@ -192,6 +234,13 @@ export const Skills = memo(function Skills() {
   const [section, setSection] = useState<SectionId>('queue')
   const [spText, setSpText] = useState('')
   const [skillQuery, setSkillQuery] = useState('')
+  const [calcOrder, setCalcOrder] = useState<string[] | null>(null)
+  const characterId = profile?.id ?? null
+  const [calcCharacter, setCalcCharacter] = useState(characterId)
+  if (calcCharacter !== characterId) {
+    setCalcCharacter(characterId)
+    setCalcOrder(null)
+  }
   const nav = usePaneWidth('capsuleeros.skillsNav', 228, 132, 420)
   const trained = skillGroups.flatMap((group) => group.skills)
   const untrained = profile?.unownedSkills ?? []
@@ -217,6 +266,8 @@ export const Skills = memo(function Skills() {
   }, [skillGroups, untrained, skillQuery])
   const now = useNow()
   const queue = useMemo(() => liveTrainingQueue(trainingQueue, now), [trainingQueue, now])
+  const orderedQueue = useMemo(() => orderJobs(queue, calcOrder), [queue, calcOrder])
+  const durations = useMemo(() => durationPool(queue, now), [queue, now])
   const queued = new Set(queue.map((job) => job.name))
   const queueTarget = useMemo(() => {
     const map = new Map<string, number>()
@@ -226,7 +277,11 @@ export const Skills = memo(function Skills() {
     return map
   }, [queue])
   const points = parseSp(spText)
-  const projection = useMemo(() => projectQueue(queue, points, now), [queue, points, now])
+  const projection = useMemo(
+    () => projectQueue(orderedQueue, points, durations, now),
+    [orderedQueue, points, durations, now]
+  )
+  const orderChanged = orderedQueue.some((job, index) => jobKey(job) !== jobKey(queue[index] ?? job))
   if (!profile) return null
 
   const completed = projection.rows.filter((row) => row.job.remainingSp > 0 && row.left === 0)
@@ -236,6 +291,8 @@ export const Skills = memo(function Skills() {
   const queueEnd = queue.at(-1)?.finishAt ?? null
   const activeJob = queue[0]
   const activeTraining = activeJob && isTraining(activeJob, now) ? { name: activeJob.name, to: activeJob.to } : undefined
+  const liveKey = activeTraining && activeJob ? jobKey(activeJob) : null
+  const frontier = projection.rows.findIndex((row) => row.left > 0)
 
   const counts: Record<SectionId, number | null> = {
     queue: queue.length,
@@ -243,7 +300,9 @@ export const Skills = memo(function Skills() {
     calc: null
   }
 
-  let calcSummary = 'Escribe unos skill points para ver cuántas habilidades de la cola se completarían.'
+  let calcSummary = orderChanged
+    ? 'Orden simulado. Escribe unos skill points para ver cuántas habilidades se completarían.'
+    : 'Escribe unos skill points para ver cuántas habilidades de la cola se completarían.'
   if (queue.length === 0) {
     calcSummary = 'La cola está vacía.'
   } else if (spText.trim()) {
@@ -256,6 +315,16 @@ export const Skills = memo(function Skills() {
     else if (partial) {
       calcSummary += ` La siguiente, ${partial.job.name}, se quedaría a ${formatNum(partial.left)} SP.`
     }
+    if (orderChanged) calcSummary = `Orden simulado. ${calcSummary}`
+  }
+
+  function moveCalcJob(index: number, delta: number): void {
+    const target = index + delta
+    if (target < 0 || target >= orderedQueue.length) return
+    const keys = orderedQueue.map(jobKey)
+    const [item] = keys.splice(index, 1)
+    keys.splice(target, 0, item!)
+    setCalcOrder(keys)
   }
 
   return (
@@ -371,21 +440,29 @@ export const Skills = memo(function Skills() {
           {section === 'calc' && (
             <>
               <form className="calc" onSubmit={(event) => event.preventDefault()}>
-                <label>
-                  Puntos de habilidad
-                  <ClearableInput
-                    fieldClassName="calc-field"
-                    value={spText}
-                    onChange={setSpText}
-                    inputMode="numeric"
-                    placeholder="250000"
-                  />
-                </label>
+                <div className="calc-head">
+                  <label>
+                    Puntos de habilidad
+                    <ClearableInput
+                      fieldClassName="calc-field"
+                      value={spText}
+                      onChange={setSpText}
+                      inputMode="numeric"
+                      placeholder="250000"
+                    />
+                  </label>
+                  {orderChanged && (
+                    <button type="button" className="calc-reset" onClick={() => setCalcOrder(null)}>
+                      Restaurar orden
+                    </button>
+                  )}
+                </div>
                 <p>{calcSummary}</p>
               </form>
               <table className="skills-table dense">
                 <thead>
                   <tr>
+                    <th className="calc-order" aria-label="Orden" />
                     <th>Habilidad</th>
                     <th className="num">SP restantes</th>
                     <th className="num">Cálculo</th>
@@ -396,25 +473,58 @@ export const Skills = memo(function Skills() {
                 <tbody>
                   {projection.rows.length === 0 && (
                     <tr>
-                      <td colSpan={5}>Sin trabajos en la cola.</td>
+                      <td colSpan={6}>Sin trabajos en la cola.</td>
                     </tr>
                   )}
-                  {projection.rows.map((row, index) => (
-                    <tr
-                      key={`${row.job.name}-${row.job.to}-${index}`}
-                      className={row.covered > 0 && row.left === 0 ? 'training' : undefined}
-                    >
-                      <td>
-                        <SkillTip typeId={row.job.typeId} name={row.job.name} />
-                      </td>
-                      <td className="num">{formatNum(row.job.remainingSp ?? 0)} SP</td>
-                      <td className="num">{formatNum(row.left)} SP</td>
-                      <td className="mono">{formatEveDate(row.finishAt)}</td>
-                      <td className="pips-cell">
-                        <Pips level={row.left === 0 ? row.job.to : row.job.from} />
-                      </td>
-                    </tr>
-                  ))}
+                  {projection.rows.map((row, index) => {
+                    const done = (row.job.remainingSp ?? 0) > 0 && row.left === 0
+                    const learning = index === frontier && liveKey != null
+                    const key = jobKey(row.job)
+                    return (
+                      <tr
+                        key={`${key}-${index}`}
+                        className={done || learning ? 'training' : 'queued'}
+                      >
+                        <td className="calc-order">
+                          <span className="calc-move">
+                            <button
+                              type="button"
+                              aria-label={`Subir ${row.job.name} al nivel ${row.job.to}`}
+                              title="Subir"
+                              disabled={index === 0}
+                              onClick={() => moveCalcJob(index, -1)}
+                            >
+                              ▴
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Bajar ${row.job.name} al nivel ${row.job.to}`}
+                              title="Bajar"
+                              disabled={index === projection.rows.length - 1}
+                              onClick={() => moveCalcJob(index, 1)}
+                            >
+                              ▾
+                            </button>
+                          </span>
+                        </td>
+                        <td>
+                          {learning && <i className="train-blink" title="Entrenando" />}
+                          <SkillTip typeId={row.job.typeId} name={row.job.name} />
+                          {learning && key === liveKey && <span className="train-pct">{studiedPercent(row.job, now)}%</span>}
+                        </td>
+                        <td className="num">{formatNum(row.job.remainingSp ?? 0)} SP</td>
+                        <td className="num">{formatNum(row.left)} SP</td>
+                        <td className="mono">{formatEveDate(row.finishAt)}</td>
+                        <td className="pips-cell">
+                          <Pips
+                            level={done ? row.job.to : row.job.from}
+                            queueTo={done ? undefined : row.job.to}
+                            trainingTo={learning ? row.job.to : undefined}
+                          />
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </>

@@ -4,6 +4,7 @@ export type ModuleId =
   | 'market'
   | 'inventory'
   | 'wallet'
+  | 'industry'
   | 'planetary'
   | 'prices'
   | 'wiki'
@@ -20,13 +21,14 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   inventory: { title: 'Inventario', blurb: 'Activos por ubicación' },
   market: { title: 'Mercado', blurb: 'Órdenes de compra y venta' },
   wallet: { title: 'Monedero', blurb: 'Saldo y diario' },
+  industry: { title: 'Industry', blurb: 'Planos, materiales y beneficio' },
   planetary: { title: 'Planetary', blurb: 'Colonias y extractores' },
   prices: { title: 'Market', blurb: 'Dónde está más barato un objeto' },
   wiki: { title: 'UniWiki', blurb: 'Anomalías y exploración' },
   settings: { title: 'Ajustes', blurb: 'Preferencias de la interfaz' }
 }
 
-export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'planetary']
+export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'industry', 'planetary']
 
 export const UTILITIES: ModuleId[] = ['prices', 'wiki']
 
@@ -240,4 +242,68 @@ export type CharacterProfile = {
   journal: JournalRow[]
   orders: CharacterOrder[]
   colonies?: PlanetColony[]
+}
+
+export type IndustryBlueprint = {
+  id: string
+  typeId: number
+  name: string
+  copy: boolean
+  me: number | null
+  te: number | null
+  count: number
+  runs: number | null
+  location: string
+  systemId: number
+  system: string
+  regionId: number
+}
+
+export type IndustryCatalog = {
+  blueprints: IndustryBlueprint[]
+  efficiencyKnown: boolean
+  notice: string | null
+}
+
+export type IndustryStock = {
+  system: string
+  qty: number
+}
+
+export type IndustryMaterial = {
+  typeId: number
+  name: string
+  base: number
+  ownedHere: number
+  elsewhere: IndustryStock[]
+  referencePrice: number | null
+  localPrice: number | null
+}
+
+export type IndustryQuote = {
+  manufacturable: boolean
+  notice: string | null
+  productTypeId: number
+  productName: string
+  productQuantity: number
+  me: number | null
+  materials: IndustryMaterial[]
+  productReferencePrice: number | null
+  productLocalPrice: number | null
+  referenceName: string
+}
+
+export type IndustryDepthOrder = {
+  price: number
+  volume: number
+}
+
+export type IndustryDepth = {
+  sells: IndustryDepthOrder[]
+  buys: IndustryDepthOrder[]
+  sellCount: number
+  buyCount: number
+  sellVolume: number
+  buyVolume: number
+  truncated: boolean
 }

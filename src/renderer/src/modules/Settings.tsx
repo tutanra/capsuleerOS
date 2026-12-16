@@ -1,3 +1,4 @@
+import { TRADE_HUBS } from '../../../shared/industry'
 import {
   UI_SCALE_DEFAULT,
   UI_SCALE_MAX,
@@ -29,7 +30,7 @@ function updateCopy(state: UpdateState, version: string): string {
   }
 }
 export function Settings() {
-  const { uiScale, setUiScale, clockMode, setClockModePref } = useSettings()
+  const { uiScale, setUiScale, clockMode, setClockModePref, referenceHub, setReferenceHub } = useSettings()
   const update = useUpdate()
   const percent = Math.round(uiScale * 100)
   const busy = update.state.phase === 'checking' || update.state.phase === 'downloading' || update.state.phase === 'available'
@@ -98,6 +99,27 @@ export function Settings() {
             >
               Restablecer
             </button>
+          </span>
+        </label>
+
+        <label className="settings-row">
+          <span className="settings-copy">
+            <strong>Mercado de referencia</strong>
+            <small>Precios de materiales y del producto fabricado. Industry compara el beneficio con este mercado.</small>
+          </span>
+          <span className="settings-control">
+            <select
+              className="settings-select"
+              aria-label="Mercado de referencia"
+              value={referenceHub}
+              onChange={(event) => setReferenceHub(event.target.value)}
+            >
+              {TRADE_HUBS.map((hub) => (
+                <option key={hub.id} value={hub.id}>
+                  {hub.name}
+                </option>
+              ))}
+            </select>
           </span>
         </label>
 

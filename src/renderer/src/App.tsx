@@ -4,6 +4,7 @@ import { Spinner } from './components/Spinner'
 import { Neocom } from './components/Neocom'
 import { TitleBar } from './components/TitleBar'
 import { UpdateBar } from './components/UpdateBar'
+import { Industry } from './modules/Industry'
 import { Inventory } from './modules/Inventory'
 import { ItemMarket } from './modules/ItemMarket'
 import { Market } from './modules/Market'
@@ -29,7 +30,7 @@ export function App() {
         <Neocom active={module} onSelect={setModule} />
         <main className="workspace">
           <section className="stage" aria-label={MODULES[module].title}>
-            <header className="stage-title" hidden={(module === 'inventory' && !!profile) || (module === 'planetary' && !!profile) || module === 'wiki'}>
+            <header className="stage-title" hidden={(module === 'inventory' && !!profile) || (module === 'industry' && !!profile) || (module === 'planetary' && !!profile) || module === 'wiki'}>
               {MODULES[module].title}
             </header>
             <div className="stage-body">
@@ -71,6 +72,9 @@ export function App() {
                   </div>
                   <div className="module-pane" hidden={module !== 'wallet'}>
                     <Wallet key={profile.id} />
+                  </div>
+                  <div className="module-pane" hidden={module !== 'industry'}>
+                    <Industry key={profile.id} />
                   </div>
                   <div className="module-pane" hidden={module !== 'planetary'}>
                     <Planetary key={profile.id} />
