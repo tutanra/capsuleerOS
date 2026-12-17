@@ -14,10 +14,20 @@ export function tradeHub(id: string) {
   return TRADE_HUBS.find((hub) => hub.id === id) ?? TRADE_HUBS[0]
 }
 
-/** Cantidad de material de una fabricación, con la eficiencia del plano. */
-export function materialNeed(base: number, me: number, runs: number): number {
+/** Raitaru, Azbel y Sotiyo. El casco reduce un 1 % los materiales. Las estaciones y el resto de estructuras no. */
+const ENGINEERING_COMPLEX = new Set([35825, 35826, 35827])
+
+export const ENGINEERING_MATERIAL_BONUS = 0.01
+
+export function facilityMaterialBonus(structureTypeId: number | null | undefined): number {
+  return structureTypeId != null && ENGINEERING_COMPLEX.has(structureTypeId) ? ENGINEERING_MATERIAL_BONUS : 0
+}
+
+/** Cantidad de material de una fabricación. `facility` es el bono de la estructura, 0.01 en un complejo de ingeniería. */
+export function materialNeed(base: number, me: number, runs: number, facility = 0): number {
   const level = Math.min(20, Math.max(0, Math.round(me)))
   const jobs = Math.max(1, Math.round(runs) || 1)
-  const raw = Math.round(base * jobs * (1 - level / 100) * 100) / 100
+  const bonus = Math.min(0.2, Math.max(0, facility))
+  const raw = Math.round(base * jobs * (1 - level / 100) * (1 - bonus) * 100) / 100
   return Math.max(jobs, Math.ceil(raw - 1e-9))
 }

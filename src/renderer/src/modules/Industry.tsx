@@ -44,9 +44,13 @@ type JobRow = IndustryMaterial & {
   net: number | null
 }
 
-function buildJob(quote: IndustryQuote, runs: number) {
+function facilityNote(facility: number | undefined): string {
+  return facility && facility > 0 ? ` · estructura ${formatNum(facility * 100, 0)} %` : ''
+}
+
+function buildJob(quote: IndustryQuote, runs: number, facility = 0) {
   const materials: JobRow[] = quote.materials.map((material) => {
-    const required = materialNeed(material.base, quote.me ?? 0, runs)
+    const required = materialNeed(material.base, quote.me ?? 0, runs, facility)
     const missing = Math.max(0, required - material.ownedHere)
     const elsewhereQty = material.elsewhere.reduce((sum, place) => sum + place.qty, 0)
     return {
@@ -424,7 +428,7 @@ export const Industry = memo(function Industry() {
   }, [characterId, referenceHub, selected])
 
   const shown = quote && quoteKey === `${selected?.id}:${referenceHub}` ? quote : null
-  const job = shown?.manufacturable ? buildJob(shown, runs) : null
+  const job = shown?.manufacturable ? buildJob(shown, runs, selected?.facility ?? 0) : null
   const hubMix = job ? costMix(job.materials, 'full') : []
   const localMix = job ? costMix(job.materials, 'local') : []
   const sameSystem = selected != null && selected.systemId === tradeHub(referenceHub).systemId
@@ -544,6 +548,7 @@ export const Industry = memo(function Industry() {
                         <small>
                           {blueprint.copy ? 'Copia' : 'Original'}
                           {blueprint.me == null ? ' · ME ?' : ` · ME ${blueprint.me}`}
+                          {facilityNote(blueprint.facility)}
                           {blueprint.runs != null ? ` · ${formatNum(blueprint.runs)} tandas` : ''}
                           {` · ${blueprint.location}`}
                         </small>
@@ -585,6 +590,7 @@ export const Industry = memo(function Industry() {
                   <p>
                     <span className={selected.copy ? 'ind-pill copy' : 'ind-pill'}>{selected.copy ? 'Copia' : 'Original'}</span>
                     {selected.me == null ? 'ME ?' : `ME ${selected.me}`}
+                    {facilityNote(selected.facility)}
                     {selected.te != null ? ` · TE ${selected.te}` : ''}
                     {` · ${selected.system}`}
                     {selected.count > 1 ? ` · ×${formatNum(selected.count)}` : ''}

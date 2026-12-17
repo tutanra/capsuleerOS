@@ -22,7 +22,7 @@ import type {
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
-import { tradeHub } from '../shared/industry'
+import { facilityMaterialBonus, tradeHub } from '../shared/industry'
 import { projectContents, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
@@ -1947,7 +1947,7 @@ type EsiBlueprint = {
   runs: number
 }
 
-type RawPlace = { systemId: number; regionId: number; placeName: string }
+type RawPlace = { systemId: number; regionId: number; placeName: string; structureTypeId: number | null }
 
 type StockBook = Map<number, Map<number, { qty: number; system: string }>>
 
@@ -2029,15 +2029,22 @@ async function rawPlace(root: { kind: string; id: number }, token: string): Prom
     if (root.kind === 'station') {
       const station = await esi<{ name: string; system_id: number }>(`/universe/stations/${root.id}/`)
       const regionId = await regionOfSystem(station.system_id)
-      if (regionId) place = { systemId: station.system_id, regionId, placeName: station.name }
+      if (regionId) place = { systemId: station.system_id, regionId, placeName: station.name, structureTypeId: null }
     } else if (root.kind === 'system') {
       const regionId = await regionOfSystem(root.id)
-      if (regionId) place = { systemId: root.id, regionId, placeName: '' }
+      if (regionId) place = { systemId: root.id, regionId, placeName: '', structureTypeId: null }
     } else if (root.kind === 'structure') {
-      const row = await optionalEsi<{ name?: string; solar_system_id?: number }>(`/universe/structures/${root.id}/`, token)
+      const row = await optionalEsi<{ name?: string; solar_system_id?: number; type_id?: number }>(`/universe/structures/${root.id}/`, token)
       if (row?.solar_system_id) {
         const regionId = await regionOfSystem(row.solar_system_id)
-        if (regionId) place = { systemId: row.solar_system_id, regionId, placeName: row.name?.trim() || 'Estructura' }
+        if (regionId) {
+          place = {
+            systemId: row.solar_system_id,
+            regionId,
+            placeName: row.name?.trim() || 'Estructura',
+            structureTypeId: typeof row.type_id === 'number' ? row.type_id : null
+          }
+        }
       }
     }
   } catch {
@@ -2171,6 +2178,7 @@ async function industrySnapshot(characterId: number) {
     systemId: number
     system: string
     regionId: number
+    facility: number
   }>()
 
   for (const asset of assets) {
@@ -2199,7 +2207,8 @@ async function industrySnapshot(characterId: number) {
     const me = typeof meValue === 'number' ? meValue : null
     const te = typeof teValue === 'number' ? teValue : null
     const runs = record && record.runs >= 0 ? record.runs : null
-    const key = `${asset.type_id}:${place.systemId}:${me ?? 'x'}:${copy ? 1 : 0}`
+    const facility = facilityMaterialBonus(place.structureTypeId)
+    const key = `${asset.type_id}:${place.systemId}:${me ?? 'x'}:${copy ? 1 : 0}:${facility}`
     const group = groups.get(key) ?? {
       typeId: asset.type_id,
       name: blueprintTitle(typeName || `Tipo ${asset.type_id}`),
@@ -2211,7 +2220,8 @@ async function industrySnapshot(characterId: number) {
       places: new Set<string>(),
       systemId: place.systemId,
       system,
-      regionId: place.regionId
+      regionId: place.regionId,
+      facility
     }
     group.count += qty
     group.places.add(place.placeName)
@@ -2234,7 +2244,8 @@ async function industrySnapshot(characterId: number) {
         location: places.length <= 1 ? (places[0] ?? group.system) : `${places[0]} +${places.length - 1}`,
         systemId: group.systemId,
         system: group.system,
-        regionId: group.regionId
+        regionId: group.regionId,
+        facility: group.facility
       }
     })
     .sort((a, b) => a.system.localeCompare(b.system, 'es') || a.name.localeCompare(b.name, 'es') || Number(a.copy) - Number(b.copy))
