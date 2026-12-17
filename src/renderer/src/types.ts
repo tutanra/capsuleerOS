@@ -258,6 +258,7 @@ export type IndustryBlueprint = {
   system: string
   regionId: number
   facility: number
+  structure: boolean
 }
 
 export type IndustryCatalog = {

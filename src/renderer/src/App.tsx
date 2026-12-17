@@ -74,7 +74,7 @@ export function App() {
                     <Wallet key={profile.id} />
                   </div>
                   <div className="module-pane" hidden={module !== 'industry'}>
-                    <Industry key={profile.id} />
+                    <Industry key={profile.id} onOpen={setModule} />
                   </div>
                   <div className="module-pane" hidden={module !== 'planetary'}>
                     <Planetary key={profile.id} />

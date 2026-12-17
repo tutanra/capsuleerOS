@@ -1646,6 +1646,45 @@ tr.training .train-pct { color: var(--train); }
   padding: 6px 8px;
   letter-spacing: 0.04em;
 }
+.settings-structures-row { align-items: flex-start; }
+.settings-structures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(680px, 100%);
+}
+.settings-structure-form.guided,
+.settings-structure-list li.guided { outline: 1px solid var(--cyan); }
+.settings-structure-form,
+.settings-structure-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.settings-structure-form input {
+  width: 148px;
+  background: #0b1016;
+  color: var(--text);
+  border: 1px solid rgba(201, 164, 92, 0.35);
+  padding: 6px 8px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.settings-structure-form input[inputmode="decimal"] { width: 72px; }
+.settings-structure-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-structure-list li {
+  justify-content: space-between;
+  color: var(--dim);
+}
+.settings-structure-list strong { color: var(--text); font-weight: 600; }
 
 .ind-nav {
   display: flex;
@@ -1735,8 +1774,48 @@ tr.training .train-pct { color: var(--train); }
   font-size: var(--fs-ui);
 }
 .ind-pill.copy { color: var(--cyan); border-color: rgba(110, 200, 214, 0.5); }
-.ind-runs {
+.ind-head-side {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ind-structure-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-width: 220px;
+  border: 1px solid rgba(110, 200, 214, 0.55);
+  background: rgba(110, 200, 214, 0.08);
+  color: var(--text);
+  padding: 3px 8px;
+  text-align: left;
+}
+.ind-structure-guide strong {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ind-structure-guide small {
+  color: var(--cyan);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+.ind-structure-guide:hover { border-color: var(--cyan); }
+.ind-rig {
+  max-width: 180px;
+  background: #0b1016;
+  color: var(--text);
+  border: 1px solid rgba(201, 164, 92, 0.35);
+  padding: 1px 4px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ind-runs {
   display: flex;
   flex-direction: column;
   gap: 4px;

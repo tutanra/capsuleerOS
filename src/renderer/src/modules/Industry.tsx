@@ -7,8 +7,8 @@ import { formatNum } from '../lib/format'
 import { usePaneWidth } from '../lib/paneWidth'
 import { useCharacter } from '../state/character'
 import { useSettings } from '../state/settings'
-import { materialNeed, tradeHub } from '../../../shared/industry'
-import type { IndustryBlueprint, IndustryCatalog, IndustryDepth, IndustryDepthOrder, IndustryMaterial, IndustryQuote } from '../types'
+import { matchingStructureBonuses, materialNeed, structureMaterialBonus, tradeHub, type StructureBonus } from '../../../shared/industry'
+import type { IndustryBlueprint, IndustryCatalog, IndustryDepth, IndustryDepthOrder, IndustryMaterial, IndustryQuote, ModuleId } from '../types'
 
 function characterIdOf(profileId: string): number | null {
   const id = profileId.startsWith('eve-') ? Number(profileId.slice(4)) : Number.NaN
@@ -44,8 +44,25 @@ type JobRow = IndustryMaterial & {
   net: number | null
 }
 
+function rigChoiceKey(blueprint: { typeId: number; system: string; location: string }): string {
+  return `${blueprint.typeId}|${blueprint.system}|${blueprint.location}`
+}
+
+function structureNeedsBonus(blueprint: IndustryBlueprint, rules: StructureBonus[]): boolean {
+  const system = blueprint.system.trim().toLocaleLowerCase('es')
+  const place = blueprint.location.trim().toLocaleLowerCase('es')
+  return !rules.some((rule) => {
+    if (rule.material <= 0 || rule.system.trim().toLocaleLowerCase('es') !== system) return false
+    const name = rule.name.trim().toLocaleLowerCase('es')
+    return name === '' || name === place || place.includes(name)
+  })
+}
+
 function facilityNote(facility: number | undefined): string {
-  return facility && facility > 0 ? ` · estructura ${formatNum(facility * 100, 0)} %` : ''
+  if (!facility || facility <= 0) return ''
+  const percent = facility * 100
+  const digits = Math.abs(percent - Math.round(percent)) < 0.001 ? 0 : 2
+  return ` · estructura ${formatNum(percent, digits)} %`
 }
 
 function buildJob(quote: IndustryQuote, runs: number, facility = 0) {
@@ -329,9 +346,9 @@ function BuyProfit({ value }: { value: number | null }) {
   )
 }
 
-export const Industry = memo(function Industry() {
+export const Industry = memo(function Industry({ onOpen }: { onOpen: (module: ModuleId) => void }) {
   const { profile, authGeneration, reauthorize } = useCharacter()
-  const { referenceHub } = useSettings()
+  const { referenceHub, structureBonuses, setStructureGuide, rigChoices, setRigChoice } = useSettings()
   const hubName = tradeHub(referenceHub).name
   const [catalog, setCatalog] = useState<IndustryCatalog | null>(null)
   const [loading, setLoading] = useState(true)
@@ -428,7 +445,10 @@ export const Industry = memo(function Industry() {
   }, [characterId, referenceHub, selected])
 
   const shown = quote && quoteKey === `${selected?.id}:${referenceHub}` ? quote : null
-  const job = shown?.manufacturable ? buildJob(shown, runs, selected?.facility ?? 0) : null
+  const rigs = selected ? matchingStructureBonuses(selected, structureBonuses) : []
+  const rigKey = selected ? rigChoiceKey(selected) : ''
+  const facility = selected ? structureMaterialBonus(selected, structureBonuses, rigChoices[rigKey]) : 0
+  const job = shown?.manufacturable ? buildJob(shown, runs, facility) : null
   const hubMix = job ? costMix(job.materials, 'full') : []
   const localMix = job ? costMix(job.materials, 'local') : []
   const sameSystem = selected != null && selected.systemId === tradeHub(referenceHub).systemId
@@ -548,7 +568,7 @@ export const Industry = memo(function Industry() {
                         <small>
                           {blueprint.copy ? 'Copia' : 'Original'}
                           {blueprint.me == null ? ' · ME ?' : ` · ME ${blueprint.me}`}
-                          {facilityNote(blueprint.facility)}
+                          {facilityNote(structureMaterialBonus(blueprint, structureBonuses, rigChoices[rigChoiceKey(blueprint)]))}
                           {blueprint.runs != null ? ` · ${formatNum(blueprint.runs)} tandas` : ''}
                           {` · ${blueprint.location}`}
                         </small>
@@ -590,12 +610,42 @@ export const Industry = memo(function Industry() {
                   <p>
                     <span className={selected.copy ? 'ind-pill copy' : 'ind-pill'}>{selected.copy ? 'Copia' : 'Original'}</span>
                     {selected.me == null ? 'ME ?' : `ME ${selected.me}`}
-                    {facilityNote(selected.facility)}
+                    {facilityNote(facility)}
                     {selected.te != null ? ` · TE ${selected.te}` : ''}
                     {` · ${selected.system}`}
+                    {selected.structure && !structureNeedsBonus(selected, structureBonuses) ? ` · ${selected.location}` : ''}
+                    {rigs.length > 1 && (
+                      <select
+                        className="ind-rig"
+                        aria-label="Rig de la estructura"
+                        value={rigs.some((rig) => rig.id === rigChoices[rigKey]) ? rigChoices[rigKey] : rigs[0].id}
+                        onChange={(event) => setRigChoice(rigKey, event.target.value)}
+                      >
+                        {rigs.map((rig, index) => (
+                          <option key={rig.id} value={rig.id}>
+                            Rig {index + 1} · {formatNum(rig.material * 100, Math.abs(rig.material * 100 - Math.round(rig.material * 100)) < 0.001 ? 0 : 2)} %
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {selected.count > 1 ? ` · ×${formatNum(selected.count)}` : ''}
                   </p>
                 </div>
+                <div className="ind-head-side">
+                {selected.structure && !selected.location.includes(' +') && structureNeedsBonus(selected, structureBonuses) && (
+                  <button
+                    type="button"
+                    className="ind-structure-guide"
+                    title="Definir el bono de esta estructura en preferencias"
+                    onClick={() => {
+                      setStructureGuide({ system: selected.system, name: selected.location })
+                      onOpen('settings')
+                    }}
+                  >
+                    <strong>{selected.location}</strong>
+                    <small>Bono en preferencias</small>
+                  </button>
+                )}
                 <label className="ind-runs">
                   Tandas
                   <input
@@ -610,6 +660,7 @@ export const Industry = memo(function Industry() {
                     }}
                   />
                 </label>
+                </div>
               </header>
               {selected.me == null && !catalog?.notice && (
                 <p className="ind-warn">Este plano no tiene eficiencia en ESI. El coste usa ME 0.</p>

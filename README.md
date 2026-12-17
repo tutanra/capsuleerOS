@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.2.2**.
+La versión actual es la **0.2.3**.
 
-**[Descargar capsuleerOS 0.2.2](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.2)**
+**[Descargar capsuleerOS 0.2.3](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.3)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -162,7 +162,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.2.2`. La siguiente tiene que ser mayor, por ejemplo `v0.2.3` si es un arreglo o `v0.3.0` si es un cambio más amplio.
+La última publicada es `v0.2.3`. La siguiente tiene que ser mayor, por ejemplo `v0.2.4` si es un arreglo o `v0.3.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 
@@ -173,8 +173,8 @@ La última publicada es `v0.2.2`. La siguiente tiene que ser mayor, por ejemplo 
 2. Crea la etiqueta sobre ese commit y súbela. Sustituye el número por el que hayas elegido.
 
    ```bash
-   git tag v0.2.3
-   git push origin v0.2.3
+   git tag v0.2.4
+   git push origin v0.2.4
    ```
 
 Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en la release de esa etiqueta. El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.

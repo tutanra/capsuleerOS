@@ -1,4 +1,6 @@
-import { TRADE_HUBS } from '../../../shared/industry'
+import { useEffect, useState } from 'react'
+import { STRUCTURE_MATERIAL_PRESETS, TRADE_HUBS, type StructureBonus } from '../../../shared/industry'
+import { formatNum } from '../lib/format'
 import {
   UI_SCALE_DEFAULT,
   UI_SCALE_MAX,
@@ -29,6 +31,185 @@ function updateCopy(state: UpdateState, version: string): string {
       return version ? `Versión instalada ${version}.` : 'Versión de desarrollo.'
   }
 }
+function bonusPercent(material: number): string {
+  const percent = material * 100
+  const digits = Math.abs(percent - Math.round(percent)) < 0.001 ? 0 : 2
+  return `${formatNum(percent, digits)} %`
+}
+
+function parsePercent(raw: string): number | null {
+  const value = Number(raw.trim().replace(',', '.'))
+  if (!Number.isFinite(value) || value < 0 || value > 15) return null
+  return value / 100
+}
+
+function structureKey(system: string, name: string): string {
+  return `${system.trim().toLocaleLowerCase('es')}|${name.trim().toLocaleLowerCase('es')}`
+}
+
+function StructureBonuses() {
+  const { structureBonuses, setStructureBonuses, structureGuide, setStructureGuide } = useSettings()
+  const [system, setSystem] = useState('')
+  const [name, setName] = useState('')
+  const [preset, setPreset] = useState<string>('null-t2')
+  const [custom, setCustom] = useState('5,99')
+  const [guided, setGuided] = useState<string | null>(null)
+  const chosen = STRUCTURE_MATERIAL_PRESETS.find((row) => row.id === preset)
+  const material = preset === 'custom' ? parsePercent(custom) : (chosen?.material ?? null)
+
+  useEffect(() => {
+    if (!structureGuide) return
+    const key = structureKey(structureGuide.system, structureGuide.name)
+    const existing = structureBonuses.some((row) => structureKey(row.system, row.name) === key)
+    if (!existing) {
+      setSystem(structureGuide.system)
+      setName(structureGuide.name)
+      setPreset('')
+    }
+    setGuided(key)
+    setStructureGuide(null)
+  }, [structureGuide, structureBonuses, setStructureGuide])
+
+  useEffect(() => {
+    if (!guided) return
+    const node = document.querySelector<HTMLElement>(`[data-guide="${CSS.escape(guided)}"]`)
+    node?.focus()
+  }, [guided, structureBonuses, preset])
+
+  function add() {
+    const place = system.trim()
+    if (!place || material == null) return
+    const nextName = name.trim()
+    const key = structureKey(place, nextName)
+    const without = structureBonuses.filter((row) => structureKey(row.system, row.name) !== key)
+    const next: StructureBonus = { id: crypto.randomUUID(), system: place, name: nextName, material }
+    setStructureBonuses([...without, next])
+    setSystem('')
+    setName('')
+    setPreset('null-t2')
+    setGuided(null)
+  }
+
+  return (
+    <div className="settings-row settings-structures-row">
+      <span className="settings-copy">
+        <strong>Estructuras de fabricación</strong>
+        <small>
+          Bono de materiales del sitio donde está el plano, además del ME. En nullsec, un complejo con rig T2 es 5,99 %. Copia
+          la estación si tiene otro rig, y en el plano elige cuál usar. Si el sistema no está aquí, solo cuenta el 1 % del casco.
+        </small>
+      </span>
+      <div className="settings-structures">
+        <form
+          className={guided && structureKey(system, name) === guided ? 'settings-structure-form guided' : 'settings-structure-form'}
+          onSubmit={(event) => {
+            event.preventDefault()
+            add()
+          }}
+        >
+          <input
+            value={system}
+            onChange={(event) => setSystem(event.target.value)}
+            placeholder="Sistema"
+            aria-label="Sistema de la estructura"
+            maxLength={40}
+          />
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Estructura, si hay varias"
+            aria-label="Nombre de la estructura"
+            maxLength={80}
+          />
+          <select
+            className="settings-select"
+            aria-label="Bono de materiales"
+            data-guide={guided && !structureBonuses.some((row) => structureKey(row.system, row.name) === guided) ? guided : undefined}
+            value={preset}
+            onChange={(event) => setPreset(event.target.value)}
+          >
+            {preset === '' && <option value="">Elige bono</option>}
+            {STRUCTURE_MATERIAL_PRESETS.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.label} · {row.detail}
+              </option>
+            ))}
+            <option value="custom">Otro</option>
+          </select>
+          {preset === 'custom' && (
+            <input
+              value={custom}
+              onChange={(event) => setCustom(event.target.value)}
+              inputMode="decimal"
+              aria-label="Bono personalizado en porcentaje"
+              placeholder="%"
+            />
+          )}
+          <button type="submit" className="settings-reset" disabled={!system.trim() || material == null}>
+            Añadir
+          </button>
+        </form>
+        {structureBonuses.length > 0 && (
+          <ul className="settings-structure-list">
+            {structureBonuses.map((row) => {
+              const rowPreset = STRUCTURE_MATERIAL_PRESETS.find((item) => Math.abs(item.material - row.material) < 1e-8)
+              const value = rowPreset?.id ?? (row.material > 0 ? 'keep' : '')
+              const key = structureKey(row.system, row.name)
+              return (
+                <li key={row.id} className={guided === key ? 'guided' : undefined}>
+                  <span>
+                    <strong>{row.system}</strong>
+                    {row.name ? ` · ${row.name}` : ''}
+                    {row.material > 0 ? ` · ${bonusPercent(row.material)}` : ' · sin bono'}
+                  </span>
+                  <select
+                    className="settings-select"
+                    aria-label={`Bono de ${row.system}`}
+                    data-guide={guided === key ? key : undefined}
+                    value={value}
+                    onChange={(event) => {
+                      const next = STRUCTURE_MATERIAL_PRESETS.find((item) => item.id === event.target.value)
+                      if (!next) return
+                      setStructureBonuses(structureBonuses.map((item) => (item.id === row.id ? { ...item, material: next.material } : item)))
+                    }}
+                  >
+                    {row.material <= 0 && <option value="">Elige bono</option>}
+                    {value === 'keep' && <option value="keep">{bonusPercent(row.material)}</option>}
+                    {STRUCTURE_MATERIAL_PRESETS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label} · {item.detail}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="settings-reset"
+                    onClick={() => {
+                      const next = [...structureBonuses]
+                      const index = next.findIndex((item) => item.id === row.id)
+                      next.splice(index + 1, 0, { ...row, id: crypto.randomUUID() })
+                      setStructureBonuses(next)
+                    }}
+                  >
+                    Copiar
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-reset"
+                    onClick={() => setStructureBonuses(structureBonuses.filter((item) => item.id !== row.id))}
+                  >
+                    Quitar
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function Settings() {
   const { uiScale, setUiScale, clockMode, setClockModePref, referenceHub, setReferenceHub } = useSettings()
   const update = useUpdate()
@@ -122,6 +303,8 @@ export function Settings() {
             </select>
           </span>
         </label>
+
+        <StructureBonuses />
 
         <div className="settings-row">
           <span className="settings-copy">
