@@ -2167,21 +2167,7 @@ async function industrySnapshot(characterId: number) {
   }
 
   const stock: StockBook = new Map()
-  const groups = new Map<string, {
-    typeId: number
-    name: string
-    copy: boolean
-    me: number | null
-    te: number | null
-    count: number
-    runs: number | null
-    places: Set<string>
-    systemId: number
-    system: string
-    regionId: number
-    facility: number
-    structure: boolean
-  }>()
+  const blueprints: IndustryBlueprint[] = []
 
   for (const asset of assets) {
     const root = assetRoot(asset, byItem)
@@ -2210,49 +2196,34 @@ async function industrySnapshot(characterId: number) {
     const te = typeof teValue === 'number' ? teValue : null
     const runs = record && record.runs >= 0 ? record.runs : null
     const facility = facilityMaterialBonus(place.structureTypeId)
-    const key = `${asset.type_id}:${place.systemId}:${me ?? 'x'}:${copy ? 1 : 0}:${facility}:${place.structure ? 1 : 0}`
-    const group = groups.get(key) ?? {
+    const itemId = typeof asset.item_id === 'number' ? asset.item_id : blueprints.length
+    blueprints.push({
+      id: `${itemId}:${place.systemId}:${place.placeName}`,
       typeId: asset.type_id,
       name: blueprintTitle(typeName || `Tipo ${asset.type_id}`),
       copy,
       me,
       te,
-      count: 0,
-      runs: null,
-      places: new Set<string>(),
+      count: qty,
+      runs,
+      location: place.placeName,
       systemId: place.systemId,
       system,
       regionId: place.regionId,
       facility,
       structure: place.structure
-    }
-    group.count += qty
-    group.places.add(place.placeName)
-    if (runs != null) group.runs = (group.runs ?? 0) + runs
-    groups.set(key, group)
+    })
   }
 
-  const blueprints = [...groups.entries()]
-    .map(([id, group]) => {
-      const places = [...group.places].sort((a, b) => a.localeCompare(b, 'es'))
-      return {
-        id,
-        typeId: group.typeId,
-        name: group.name,
-        copy: group.copy,
-        me: group.me,
-        te: group.te,
-        count: group.count,
-        runs: group.runs,
-        location: places.length <= 1 ? (places[0] ?? group.system) : `${places[0]} +${places.length - 1}`,
-        systemId: group.systemId,
-        system: group.system,
-        regionId: group.regionId,
-        facility: group.facility,
-        structure: group.structure
-      }
-    })
-    .sort((a, b) => a.system.localeCompare(b.system, 'es') || a.name.localeCompare(b.name, 'es') || Number(a.copy) - Number(b.copy))
+  blueprints.sort(
+    (a, b) =>
+      a.system.localeCompare(b.system, 'es') ||
+      a.location.localeCompare(b.location, 'es') ||
+      a.name.localeCompare(b.name, 'es') ||
+      Number(a.copy) - Number(b.copy) ||
+      (a.me ?? -1) - (b.me ?? -1) ||
+      (a.te ?? -1) - (b.te ?? -1)
+  )
 
   const snapshot = {
     at: Date.now(),

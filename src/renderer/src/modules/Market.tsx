@@ -19,7 +19,7 @@ function OrderTable({ orders, empty }: { orders: CharacterOrder[]; empty: string
         <tr>
           <th>Objeto</th>
           <th className="num">Precio</th>
-          <th className="num">Restante</th>
+          <th className="num">UDS</th>
           <th>Ubicación</th>
           <th>Alcance</th>
           <th>Caduca</th>

@@ -1219,11 +1219,22 @@ tr.training .train-pct { color: var(--train); }
 .planet { min-width: 0; max-width: 100%; padding: 12px 14px 16px; border-bottom: 1px solid rgba(201, 164, 92, 0.22); }
 .planet-head {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 14px;
+}
+.planet-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
 }
 .planet-head strong { font-weight: 500; line-height: 1.2; }
 .planet-head span { color: var(--dim); }
+.planet-when {
+  font-size: calc(1.08em * var(--mono-scale));
+  line-height: 1.2;
+}
 .planet-facts {
   display: flex;
   flex: 1 1 auto;
@@ -1705,14 +1716,56 @@ tr.training .train-pct { color: var(--train); }
   gap: 2px;
   padding: 6px;
 }
+.ind-system,
+.ind-place {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: var(--fs-ui);
+}
 .ind-system {
   padding: 12px 8px 4px;
   color: var(--gold);
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  font-size: var(--fs-ui);
 }
-.ind-nav-item { align-items: center; }
+.ind-place {
+  padding: 8px 8px 2px;
+  color: var(--dim);
+  letter-spacing: 0.06em;
+}
+.ind-system > span:nth-child(2),
+.ind-place > span:nth-child(2) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ind-system .nav-meta,
+.ind-place .nav-meta {
+  margin-left: auto;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ind-system:hover,
+.ind-place:hover { color: var(--text); }
+.ind-system .twist,
+.ind-place .twist {
+  width: 12px;
+  color: inherit;
+}
+.ind-nav-item {
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+}
 .ind-nav-copy {
   display: flex;
   align-items: center;

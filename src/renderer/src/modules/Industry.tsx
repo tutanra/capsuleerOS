@@ -353,6 +353,7 @@ export const Industry = memo(function Industry({ onOpen }: { onOpen: (module: Mo
   const [catalog, setCatalog] = useState<IndustryCatalog | null>(null)
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [runs, setRuns] = useState(1)
   const [quote, setQuote] = useState<IndustryQuote | null>(null)
@@ -401,15 +402,33 @@ export const Industry = memo(function Industry({ onOpen }: { onOpen: (module: Mo
   }, [catalog, query])
 
   const selected = visible.find((blueprint) => blueprint.id === selectedId) ?? visible[0] ?? null
+  const forceOpen = query.trim().length > 0
   const groups = useMemo(() => {
-    const map = new Map<string, IndustryBlueprint[]>()
+    const bySystem = new Map<string, Map<string, IndustryBlueprint[]>>()
     for (const blueprint of visible) {
-      const list = map.get(blueprint.system) ?? []
+      let byPlace = bySystem.get(blueprint.system)
+      if (!byPlace) {
+        byPlace = new Map()
+        bySystem.set(blueprint.system, byPlace)
+      }
+      const list = byPlace.get(blueprint.location) ?? []
       list.push(blueprint)
-      map.set(blueprint.system, list)
+      byPlace.set(blueprint.location, list)
     }
-    return [...map.entries()]
+    return [...bySystem.entries()].map(([system, places]) => ({
+      system,
+      places: [...places.entries()].sort(([a], [b]) => a.localeCompare(b, 'es'))
+    }))
   }, [visible])
+
+  function toggleCollapsed(key: string) {
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   useEffect(() => {
     setRuns(1)
@@ -551,34 +570,82 @@ export const Industry = memo(function Industry({ onOpen }: { onOpen: (module: Mo
             {!loading && catalog && !catalog.notice && visible.length === 0 && (
               <p className="empty">{query.trim() ? 'Ningún plano coincide.' : 'No hay blueprints en los assets.'}</p>
             )}
-            {groups.map(([system, blueprints]) => (
-              <section key={system}>
-                <div className="ind-system">{system}</div>
-                {blueprints.map((blueprint) => (
+            {groups.map(({ system, places }) => {
+              const systemKey = `s:${system}`
+              const systemCount = places.reduce((sum, [, rows]) => sum + rows.length, 0)
+              const systemOpen = forceOpen || !collapsed.has(systemKey)
+              return (
+                <section key={system}>
                   <button
-                    key={blueprint.id}
                     type="button"
-                    className={blueprint.id === selected?.id ? 'nav-item ind-nav-item selected' : 'nav-item ind-nav-item'}
-                    onClick={() => setSelectedId(blueprint.id)}
+                    className="ind-system"
+                    aria-expanded={systemOpen}
+                    onClick={() => toggleCollapsed(systemKey)}
                   >
-                    <span className="ind-nav-copy">
-                      <TypeIcon typeId={blueprint.typeId} name={`${blueprint.name} Blueprint`} copy={blueprint.copy} size={32} />
-                      <span>
-                        <strong>{blueprint.name}</strong>
-                        <small>
-                          {blueprint.copy ? 'Copia' : 'Original'}
-                          {blueprint.me == null ? ' · ME ?' : ` · ME ${blueprint.me}`}
-                          {facilityNote(structureMaterialBonus(blueprint, structureBonuses, rigChoices[rigChoiceKey(blueprint)]))}
-                          {blueprint.runs != null ? ` · ${formatNum(blueprint.runs)} tandas` : ''}
-                          {` · ${blueprint.location}`}
-                        </small>
-                      </span>
+                    <span className="twist" aria-hidden="true">
+                      {systemOpen ? '▾' : '▸'}
                     </span>
-                    {blueprint.count > 1 && <span className="nav-meta">×{formatNum(blueprint.count)}</span>}
+                    <span>{system}</span>
+                    <span className="nav-meta">{formatNum(systemCount)}</span>
                   </button>
-                ))}
-              </section>
-            ))}
+                  {systemOpen &&
+                    places.map(([place, blueprints]) => {
+                      const placeKey = `p:${system}:${place}`
+                      const placeOpen = forceOpen || !collapsed.has(placeKey)
+                      return (
+                        <Fragment key={placeKey}>
+                          <button
+                            type="button"
+                            className="ind-place"
+                            aria-expanded={placeOpen}
+                            onClick={() => toggleCollapsed(placeKey)}
+                          >
+                            <span className="twist" aria-hidden="true">
+                              {placeOpen ? '▾' : '▸'}
+                            </span>
+                            <span>{place}</span>
+                            <span className="nav-meta">{formatNum(blueprints.length)}</span>
+                          </button>
+                          {placeOpen &&
+                            blueprints.map((blueprint) => (
+                              <button
+                                key={blueprint.id}
+                                type="button"
+                                className={
+                                  blueprint.id === selected?.id
+                                    ? 'nav-item ind-nav-item selected'
+                                    : 'nav-item ind-nav-item'
+                                }
+                                onClick={() => setSelectedId(blueprint.id)}
+                              >
+                                <span className="ind-nav-copy">
+                                  <TypeIcon
+                                    typeId={blueprint.typeId}
+                                    name={`${blueprint.name} Blueprint`}
+                                    copy={blueprint.copy}
+                                    size={32}
+                                  />
+                                  <span>
+                                    <strong>{blueprint.name}</strong>
+                                    <small>
+                                      {blueprint.copy ? 'Copia' : 'Original'}
+                                      {blueprint.copy && blueprint.runs != null
+                                        ? ` · ${formatNum(blueprint.runs)}`
+                                        : ''}
+                                      {blueprint.count > 1 ? ` · ×${formatNum(blueprint.count)}` : ''}
+                                      {blueprint.me == null ? ' · ME ?' : ` · ME ${blueprint.me}`}
+                                      {blueprint.te == null ? ' · TE ?' : ` · TE ${blueprint.te}`}
+                                    </small>
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                        </Fragment>
+                      )
+                    })}
+                </section>
+              )
+            })}
           </div>
         </div>
         <div
@@ -609,6 +676,7 @@ export const Industry = memo(function Industry({ onOpen }: { onOpen: (module: Mo
                   <h2>{shown?.manufacturable ? shown.productName : selected.name}</h2>
                   <p>
                     <span className={selected.copy ? 'ind-pill copy' : 'ind-pill'}>{selected.copy ? 'Copia' : 'Original'}</span>
+                    {selected.copy && selected.runs != null ? `${formatNum(selected.runs)} · ` : ''}
                     {selected.me == null ? 'ME ?' : `ME ${selected.me}`}
                     {facilityNote(facility)}
                     {selected.te != null ? ` · TE ${selected.te}` : ''}

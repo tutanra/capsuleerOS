@@ -872,10 +872,12 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
   return (
     <section className="planet">
       <header className="planet-head">
-        <strong>{colony.name}</strong>
+        <div className="planet-title">
+          <strong>{colony.name}</strong>
+          <span className="mono planet-when">{colonyWhen(colony.updated, now)}</span>
+        </div>
         <div className="planet-facts">
           <span>{colony.planetType}</span>
-          <span className="mono">{colonyWhen(colony.updated, now)}</span>
           {colony.incomePerHour != null && <IncomeRate perHour={colony.incomePerHour} />}
         </div>
         <div className="view-toggle planet-mode" role="group" aria-label={`Vista de ${colony.name}`}>
