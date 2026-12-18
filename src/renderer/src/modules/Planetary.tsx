@@ -848,11 +848,52 @@ function colonyWhen(iso: string, now: number): string {
   return `visto el ${seen} · ${ago}`
 }
 
-function IncomeRate({ perHour }: { perHour: number }) {
+function colonyEstimate(colony: PlanetColony): number {
+  if (colony.estimatedFinal != null) return colony.estimatedFinal
+  const recipes = chainRecipes(colony.sites)
+  const stock = colonyStock(colony.sites)
+  let progressed = true
+  let guard = 0
+  while (progressed && guard < 32) {
+    progressed = false
+    guard += 1
+    const pass = convertStock(stock, recipes)
+    for (const [typeId, amount] of pass.stock) stock.set(typeId, amount)
+    if ([...pass.batches.values()].some((count) => count > 0)) progressed = true
+  }
+  const prices = new Map<number, number>()
+  for (const site of colony.sites) {
+    for (const item of site.contents) {
+      if (item.amount > 0 && item.value > 0) prices.set(item.typeId, item.value / item.amount)
+    }
+  }
+  const consumed = new Set(recipes.flatMap((recipe) => recipe.inputs.map((input) => input.typeId)))
+  const finals = new Set(recipes.map((recipe) => recipe.output.typeId).filter((typeId) => !consumed.has(typeId)))
+  let value = 0
+  let missing = false
+  for (const [typeId, amount] of stock) {
+    if (amount <= 0) continue
+    if (finals.size > 0 && !finals.has(typeId)) continue
+    const price = prices.get(typeId)
+    if (price == null) {
+      missing = true
+      continue
+    }
+    value += amount * price
+  }
+  if (!missing) return value
+  return 0
+}
+
+function colonyProducing(colony: PlanetColony): boolean {
+  return colony.incomePerHour != null && Math.abs(colony.incomePerHour) >= 0.5
+}
+
+function IncomeRate({ perHour, estimatedFinal }: { perHour: number; estimatedFinal: number }) {
   const perDay = perHour * 24
-  const exact = `${formatIsk(perHour)} ISK/h · ${formatIsk(perDay)} ISK/día`
+  const showFinal = estimatedFinal > 0
   return (
-    <div className="planet-income" title={`Ingreso proyectado al ritmo actual. ${exact}`}>
+    <div className="planet-income" title={`Ingreso proyectado al ritmo actual. ${formatIsk(perHour)} ISK/h · ${formatIsk(perDay)} ISK/día`}>
       <em>Ingreso</em>
       <span className="isk-amount" title={`${formatIsk(perHour)} ISK/h`}>
         <span className="isk-amount-num">{formatCompactIsk(perHour)}/h</span>
@@ -862,6 +903,15 @@ function IncomeRate({ perHour }: { perHour: number }) {
         <span className="isk-amount-num">{formatCompactIsk(perDay)}/día</span>
         <IskIcon />
       </span>
+      {showFinal && (
+        <>
+          <em>Estimado</em>
+          <span className="isk-amount" title={`Estimado final: ${formatIsk(estimatedFinal)} ISK. Lo que hay y lo que se está fabricando.`}>
+            <span className="isk-amount-num">{formatCompactIsk(estimatedFinal)}</span>
+            <IskIcon />
+          </span>
+        </>
+      )}
     </div>
   )
 }
@@ -878,7 +928,9 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
         </div>
         <div className="planet-facts">
           <span>{colony.planetType}</span>
-          {colony.incomePerHour != null && <IncomeRate perHour={colony.incomePerHour} />}
+          {colonyProducing(colony) && (
+            <IncomeRate perHour={colony.incomePerHour ?? 0} estimatedFinal={colonyEstimate(colony)} />
+          )}
         </div>
         <div className="view-toggle planet-mode" role="group" aria-label={`Vista de ${colony.name}`}>
           <button type="button" aria-pressed={mode === 'simple'} className={mode === 'simple' ? 'active' : ''} onClick={() => setMode('simple')}>
@@ -958,22 +1010,25 @@ export const Planetary = memo(function Planetary() {
   if (!profile) return null
 
   const landed = colonies == null ? null : arrivedIsk(colonies)
-  const incomePerHour =
-    colonies == null || !colonies.some((colony) => colony.incomePerHour != null)
-      ? null
-      : colonies.reduce((sum, colony) => sum + (colony.incomePerHour ?? 0), 0)
+  const producing = colonies?.filter(colonyProducing) ?? []
+  const incomePerHour = producing.length === 0 ? null : producing.reduce((sum, colony) => sum + (colony.incomePerHour ?? 0), 0)
+  const estimatedFinal = producing.length === 0 ? null : producing.reduce((sum, colony) => sum + colonyEstimate(colony), 0)
+  const showIncome = incomePerHour != null && Math.abs(incomePerHour) >= 0.5
+  const showEstimate = showIncome && estimatedFinal != null && estimatedFinal > 0
 
   return (
     <div className="stack">
       <header className="stage-title">
         <span>Planetary</span>
         <div className="stage-title-side">
-          <button type="button" className="title-action" onClick={reauthorize}>
-            Actualizar permisos
-          </button>
-        {(incomePerHour != null || landed != null) && (
-          <div className="inv-summary" aria-label="Ingreso proyectado y valor actual de las colonias">
-            {incomePerHour != null && (
+          {denied && (
+            <button type="button" className="title-action" onClick={reauthorize}>
+              Actualizar permisos
+            </button>
+          )}
+        {(showIncome || showEstimate || landed != null) && (
+          <div className="inv-summary" aria-label="Ingreso proyectado, estimado final y valor actual de las colonias">
+            {showIncome && incomePerHour != null && (
               <span className="inv-stat" title={`${formatIsk(incomePerHour)} ISK/h · ${formatIsk(incomePerHour * 24)} ISK/día`}>
                 <em>Ingreso</em>
                 <span className="isk-amount">
@@ -984,6 +1039,12 @@ export const Planetary = memo(function Planetary() {
                   <span className="isk-amount-num">{formatCompactIsk(incomePerHour * 24)}/día</span>
                   <IskIcon />
                 </span>
+              </span>
+            )}
+            {showEstimate && estimatedFinal != null && (
+              <span className="inv-stat" title={`Estimado final: ${formatIsk(estimatedFinal)} ISK. Lo que hay y lo que se está fabricando.`}>
+                <em>Estimado</em>
+                <Isk value={estimatedFinal} />
               </span>
             )}
             {landed != null && (

@@ -23,7 +23,7 @@ import type {
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
 import { facilityMaterialBonus, tradeHub } from '../shared/industry'
-import { projectContents, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
+import { projectContents, projectFinalValue, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
 const BASE_ATTRIBUTE = 17
@@ -894,7 +894,8 @@ async function characterColonies(characterId: number, token: string): Promise<Pl
           sites,
           incomePerHour: simPins.some((pin) => pin.kind === 'extractor' || pin.schematicId != null)
             ? projectIncome(simPins, prices)
-            : null
+            : null,
+          estimatedFinal: projectFinalValue(simPins, projected, prices)
         }
       }
     })

@@ -1262,6 +1262,7 @@ tr.training .train-pct { color: var(--train); }
   font-size: var(--fs-ui);
 }
 .planet-income .isk-amount { color: var(--text); font-weight: 600; }
+.planet-income em:not(:first-child) { margin-left: 6px; }
 .planet-flow { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; padding-top: 12px; }
 .planet-chain { display: flex; align-items: flex-start; width: 100%; min-width: 0; padding-bottom: 6px; }
 .planet-step { display: flex; align-items: flex-start; flex: 1 1 0; min-width: 0; }

@@ -216,6 +216,8 @@ export type PlanetColony = {
   sites: PlanetSite[]
   /** ISK por hora al ritmo actual. Null si el planeta no produce. */
   incomePerHour?: number | null
+  /** ISK estimado al terminar de fabricar lo que hay y lo que está en curso. */
+  estimatedFinal?: number | null
 }
 
 /** Acelerador cerebral activo (ESI no da inicio/fin). */

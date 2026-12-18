@@ -326,7 +326,13 @@ type IncomeJob = {
   inputs: { id: number; perHour: number }[]
 }
 
-/** ISK/h de lo que acumula la colonia al ritmo actual, menos lo que hay que traer de fuera. */
+function consumedTypeIds(jobs: { inputs: { id: number }[] }[]): Set<number> {
+  const consumed = new Set<number>()
+  for (const job of jobs) for (const input of job.inputs) consumed.add(input.id)
+  return consumed
+}
+
+/** ISK/h del producto final, al ritmo al que las fábricas lo están sacando. */
 export function projectIncome(pins: SimPin[], prices: Map<number, number>, now = Date.now()): number {
   const supply = new Map<number, number>()
   const extracted = new Set<number>()
@@ -380,7 +386,15 @@ export function projectIncome(pins: SimPin[], prices: Map<number, number>, now =
     tiers.set(level, list)
   }
 
-  let importCost = 0
+  const consumed = consumedTypeIds(jobs)
+  const finalTypes = new Set<number>()
+  for (const job of jobs) {
+    if (!consumed.has(job.outputId)) finalTypes.add(job.outputId)
+  }
+  for (const typeId of extracted) {
+    if (!consumed.has(typeId)) finalTypes.add(typeId)
+  }
+
   for (const level of [...tiers.keys()].sort((a, b) => a - b)) {
     const tier = tiers.get(level) ?? []
     const scales = tier.map(() => 1)
@@ -407,19 +421,91 @@ export function projectIncome(pins: SimPin[], prices: Map<number, number>, now =
       const scale = scales[index] ?? 0
       if (scale <= 0) return
       for (const input of job.inputs) {
-        if (!local.has(input.id)) {
-          importCost += input.perHour * scale * (prices.get(input.id) ?? 0)
-          continue
-        }
+        if (!local.has(input.id)) continue
         supply.set(input.id, (supply.get(input.id) ?? 0) - input.perHour * scale)
       }
       supply.set(job.outputId, (supply.get(job.outputId) ?? 0) + job.outPerHour * scale)
     })
   }
 
-  let income = -importCost
+  let income = 0
   for (const [typeId, amount] of supply) {
-    if (amount > 0.0001) income += amount * (prices.get(typeId) ?? 0)
+    if (amount > 0.0001 && finalTypes.has(typeId)) income += amount * (prices.get(typeId) ?? 0)
   }
   return Math.abs(income) < 0.5 ? 0 : income
+}
+
+function colonyRecipes(pins: SimPin[]): Recipe[] {
+  const seen = new Set<number>()
+  const recipes: Recipe[] = []
+  for (const pin of pins) {
+    if (pin.schematicId == null || seen.has(pin.schematicId)) continue
+    const recipe = RECIPES[String(pin.schematicId)]
+    if (!recipe?.output || recipe.inputs.length === 0) continue
+    seen.add(pin.schematicId)
+    recipes.push(recipe)
+  }
+  return recipes
+}
+
+function convertColonyStock(stock: Map<number, number>, recipes: Recipe[]): Map<number, number> {
+  const next = new Map(stock)
+  let progressed = true
+  let guard = 0
+  while (progressed && guard < 10_000) {
+    progressed = false
+    guard += 1
+    for (const recipe of recipes) {
+      const output = recipe.output
+      if (!output) continue
+      let count = Infinity
+      for (const input of recipe.inputs) {
+        count = Math.min(count, Math.floor((next.get(input.id) ?? 0) / input.qty))
+      }
+      if (!Number.isFinite(count) || count <= 0) continue
+      for (const input of recipe.inputs) {
+        next.set(input.id, (next.get(input.id) ?? 0) - count * input.qty)
+      }
+      next.set(output.id, (next.get(output.id) ?? 0) + count * output.qty)
+      progressed = true
+    }
+  }
+  return next
+}
+
+function finalRecipeTypes(recipes: Recipe[]): Set<number> {
+  const consumed = new Set<number>()
+  for (const recipe of recipes) for (const input of recipe.inputs) consumed.add(input.id)
+  const finals = new Set<number>()
+  for (const recipe of recipes) {
+    if (recipe.output && !consumed.has(recipe.output.id)) finals.add(recipe.output.id)
+  }
+  return finals
+}
+
+/**
+ * Valor del producto final si se termina de fabricar lo que hay y lo que ya está en las fábricas.
+ * Lo que no llega a un lote no entra: no se va a fabricar.
+ */
+export function projectFinalValue(
+  pins: SimPin[],
+  contents: Map<number, { typeId: number; amount: number }[]>,
+  prices: Map<number, number>
+): number {
+  const stock = new Map<number, number>()
+  for (const items of contents.values()) {
+    for (const item of items) {
+      if (item.amount > 0) stock.set(item.typeId, (stock.get(item.typeId) ?? 0) + item.amount)
+    }
+  }
+  const recipes = colonyRecipes(pins)
+  const converted = convertColonyStock(stock, recipes)
+  const finals = finalRecipeTypes(recipes)
+  let value = 0
+  for (const [typeId, amount] of converted) {
+    if (amount <= 0) continue
+    if (finals.size > 0 && !finals.has(typeId)) continue
+    value += amount * (prices.get(typeId) ?? 0)
+  }
+  return Math.abs(value) < 0.5 ? 0 : value
 }

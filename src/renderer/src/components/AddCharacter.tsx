@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EVE_SCOPES } from '../../../shared/eve'
 import { Spinner } from './Spinner'
 import { useCharacter } from '../state/character'
@@ -12,12 +12,28 @@ export function AddCharacter({ mode = 'add', onClose }: Props) {
   const { add } = useCharacter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const open = useRef(true)
 
   useEffect(() => {
+    open.current = true
     return () => {
-      if (busy) void window.os?.cancelAddCharacter()
+      open.current = false
+      void window.os?.cancelAddCharacter()
     }
-  }, [busy])
+  }, [])
+
+  function dismiss() {
+    void window.os?.cancelAddCharacter()
+    onClose()
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') dismiss()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   async function connect() {
     setError('')
@@ -28,15 +44,27 @@ export function AddCharacter({ mode = 'add', onClose }: Props) {
     setBusy(true)
     try {
       await add()
+      if (!open.current) return
       onClose()
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : mode === 'refresh' ? 'No se pudieron actualizar los permisos.' : 'No se pudo añadir el personaje.')
+      if (!open.current) return
+      const message = caught instanceof Error ? caught.message : ''
+      if (message === 'Inicio de sesión cancelado.') return
+      setError(message || (mode === 'refresh' ? 'No se pudieron actualizar los permisos.' : 'No se pudo añadir el personaje.'))
       setBusy(false)
     }
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true" aria-labelledby="add-character-title">
+    <div
+      className="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-character-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+    >
       <form
         className="modal-card"
         onSubmit={(event) => {
@@ -46,7 +74,7 @@ export function AddCharacter({ mode = 'add', onClose }: Props) {
       >
         <header>
           <h2 id="add-character-title">{mode === 'refresh' ? 'Actualizar permisos' : 'Añadir personaje'}</h2>
-          <button type="button" onClick={onClose} aria-label="Cerrar" disabled={busy}>
+          <button type="button" onClick={dismiss} aria-label="Cerrar">
             ×
           </button>
         </header>
@@ -59,7 +87,7 @@ export function AddCharacter({ mode = 'add', onClose }: Props) {
         {error && <p className="form-error">{error}</p>}
         {busy && <p className="dim">Elige el personaje en el navegador. Esta ventana esperará a que vuelvas.</p>}
         <div className="modal-actions">
-          <button type="button" onClick={onClose} disabled={busy}>
+          <button type="button" onClick={dismiss}>
             Cancelar
           </button>
           <button type="submit" className="primary" disabled={busy}>
