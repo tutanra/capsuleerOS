@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.2.5**.
+La versión actual es la **0.2.6**.
 
-**[Descargar capsuleerOS 0.2.5](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.5)**
+**[Descargar capsuleerOS 0.2.6](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.6)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -23,9 +23,9 @@ El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, m
 
 ### Resumen
 
-Quién es el personaje, de qué corporación, en qué sistema y estación, con qué nave y clon, y cuántos puntos de habilidad tiene. A la derecha, el entrenamiento en curso y accesos al resto de apartados.
+A la izquierda, quién es el personaje, el entrenamiento en curso y los datos de sistema, estación, nave, clon, puntos de habilidad y monedero. A la derecha, un tablero con el estado de las colonias, los planos, y las órdenes de mercado. Cada bloque abre su apartado.
 
-![Resumen: identidad, nave, entrenamiento y accesos](docs/images/resumen.png)
+![Resumen: identidad, entrenamiento y tablero de estado](docs/images/resumen.png)
 
 ### Habilidades
 
@@ -68,9 +68,9 @@ Las colonias del personaje. Cada planeta abre en una vista simple, de un vistazo
 - Las fábricas dicen si están funcionando.
 - El launchpad, o el almacén donde termina la cadena, muestra la mercancía que ya ha llegado: cantidad, volumen y precio, y qué parte del material de la colonia está ya ahí.
 
-Cada planeta muestra el ingreso por hora y por día solo si está fabricando. Si sale 0 ISK/día, no aparece ni el ingreso ni el estimado. El ingreso es el valor del producto final al ritmo de las fábricas. El estimado es lo que valdrá ese producto cuando termine lo que hay y lo que se está fabricando.
+Cada planeta muestra el ingreso por hora y por día, y el estimado, solo mientras sigue fabricando. Si el launchpad ya está al 100 % o todo está parado, no aparecen: el valor de esa mercancía ya se ve en el launchpad. El ingreso es el valor del producto final al ritmo de las fábricas. El estimado es lo que valdrá ese producto cuando termine lo que hay y lo que se está fabricando.
 
-A la derecha del título, **Ingreso** suma el ritmo de las colonias que fabrican, **Estimado** el valor final de esas mismas colonias, y **Valor actual** la mercancía que ya ha llegado al final.
+A la derecha del título de Planetary queda **Valor actual**, la mercancía que ya ha llegado al final.
 
 Los números se proyectan desde la última vez que se abrió la colonia en el cliente. La ESI guarda esa visita, y capsuleerOS avanza extractores y fábricas hasta ahora.
 
@@ -164,7 +164,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.2.5`. La siguiente tiene que ser mayor, por ejemplo `v0.2.6` si es un arreglo o `v0.3.0` si es un cambio más amplio.
+La última publicada es `v0.2.6`. La siguiente tiene que ser mayor, por ejemplo `v0.2.7` si es un arreglo o `v0.3.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 
@@ -175,8 +175,8 @@ La última publicada es `v0.2.5`. La siguiente tiene que ser mayor, por ejemplo 
 2. Crea la etiqueta sobre ese commit y súbela. Sustituye el número por el que hayas elegido.
 
    ```bash
-   git tag v0.2.5
-   git push origin v0.2.5
+   git tag v0.2.6
+   git push origin v0.2.6
    ```
 
 Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en la release de esa etiqueta. El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.

@@ -16,7 +16,7 @@ export type ModuleMeta = {
 }
 
 export const MODULES: Record<ModuleId, ModuleMeta> = {
-  overview: { title: 'Resumen', blurb: 'Identidad, nave y accesos' },
+  overview: { title: 'Resumen', blurb: 'Identidad, entrenamiento y estado' },
   skills: { title: 'Habilidades', blurb: 'Niveles, SP y cola de entrenamiento' },
   inventory: { title: 'Inventario', blurb: 'Activos por ubicación' },
   market: { title: 'Mercado', blurb: 'Órdenes de compra y venta' },

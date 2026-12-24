@@ -1097,6 +1097,30 @@ button.inv-label:hover { color: var(--text); }
   align-content: start;
 }
 .overview-col { min-width: 0; }
+.overview-col > .card { margin-top: 8px; }
+.overview-board { display: flex; flex-direction: column; gap: 12px; }
+.overview-board .card { margin: 0; }
+.board-card {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid rgba(201, 164, 92, 0.25);
+  background: rgba(0, 0, 0, 0.18);
+  text-align: left;
+}
+.board-card:hover { border-color: rgba(110, 200, 214, 0.45); }
+.board-body { padding: 4px 10px 10px; }
+.board-body .dim { display: block; margin: 4px 0 0; }
+.board-stat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.board-stat span { color: var(--dim); }
+.board-stat strong { font-weight: 600; }
 .portrait.sm { width: 24px; height: 24px; font-size: 10px; letter-spacing: 0; }
 .identity { display: flex; gap: 12px; align-items: center; padding: 14px 12px 8px; }
 .portrait {
@@ -1218,40 +1242,49 @@ tr.training .train-pct { color: var(--train); }
 .grow { flex: 1; }
 .planet { min-width: 0; max-width: 100%; padding: 12px 14px 16px; border-bottom: 1px solid rgba(201, 164, 92, 0.22); }
 .planet-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content auto minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 14px;
+  column-gap: 8px;
+  row-gap: 0;
 }
-.planet-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: none;
-  min-width: 0;
+.planet-title { display: contents; }
+.planet-head strong {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 500;
+  line-height: 1.2;
 }
-.planet-head strong { font-weight: 500; line-height: 1.2; }
 .planet-head span { color: var(--dim); }
 .planet-when {
+  grid-column: 2;
+  grid-row: 1;
   font-size: calc(1.08em * var(--mono-scale));
   line-height: 1.2;
 }
 .planet-facts {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  grid-column: 3;
+  grid-row: 1;
   align-items: baseline;
-  column-gap: 14px;
-  row-gap: 0;
   min-width: 0;
+  margin-left: 6px;
   line-height: 1.2;
 }
-.planet-head .planet-mode { margin-left: 0; align-self: flex-start; }
+.planet-head .planet-mode {
+  grid-column: 4;
+  grid-row: 1;
+  margin-left: 0;
+  align-self: start;
+}
 .planet-income {
   display: flex;
-  flex-basis: 100%;
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-content: flex-start;
   align-items: baseline;
   gap: 10px;
-  margin: 0;
+  margin: -6px 0 0;
   line-height: 1.2;
 }
 .planet-income em {

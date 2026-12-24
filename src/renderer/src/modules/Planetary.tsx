@@ -822,6 +822,32 @@ function arrivedIsk(colonies: PlanetColony[]): number {
   return total
 }
 
+function colonyArrived(colony: PlanetColony): number {
+  return arrivedIsk([colony])
+}
+
+/** Misma regla que el launchpad: aún puede salir otro lote o sigue extrayendo. */
+function lineManufacturing(sites: PlanetSite[], now: number): boolean {
+  const body = sites.filter((site) => site.kind !== 'command')
+  const flow = flowOf(body)
+  const producers = flow.finalFactories.length > 0 ? flow.finalFactories : body.filter((site) => isFactory(site.kind))
+  if (producers.length > 0) return producers.some((factory) => batchPossible(factory, body, new Set(), now))
+  return body.some((site) => extractorLive(site, now))
+}
+
+function colonyManufacturing(colony: PlanetColony, now: number): boolean {
+  return groups(colony.sites).some((line) => lineManufacturing(line, now))
+}
+
+function colonyRemainMs(colony: PlanetColony): number {
+  let ms = 0
+  for (const line of groups(colony.sites)) {
+    const eta = drainEtaMs(line.filter((site) => site.kind !== 'command'))
+    if (eta != null) ms = Math.max(ms, eta)
+  }
+  return ms
+}
+
 function agoLabel(elapsedMs: number): string {
   const minutes = Math.max(0, Math.floor(elapsedMs / 60_000))
   if (minutes < 1) return 'ahora'
@@ -885,24 +911,35 @@ function colonyEstimate(colony: PlanetColony): number {
   return 0
 }
 
-function colonyProducing(colony: PlanetColony): boolean {
-  return colony.incomePerHour != null && Math.abs(colony.incomePerHour) >= 0.5
+function colonyIncomePerHour(colony: PlanetColony, now: number): number {
+  if (!colonyManufacturing(colony, now)) return 0
+  const reported = colony.incomePerHour ?? 0
+  if (Math.abs(reported) >= 0.5) return reported
+  const remainMs = colonyRemainMs(colony)
+  const remainValue = colonyEstimate(colony) - colonyArrived(colony)
+  if (remainMs <= 0 || remainValue < 0.5) return 0
+  return remainValue / (remainMs / 3_600_000)
 }
 
 function IncomeRate({ perHour, estimatedFinal }: { perHour: number; estimatedFinal: number }) {
   const perDay = perHour * 24
+  const showIncome = Math.abs(perHour) >= 0.5
   const showFinal = estimatedFinal > 0
   return (
-    <div className="planet-income" title={`Ingreso proyectado al ritmo actual. ${formatIsk(perHour)} ISK/h · ${formatIsk(perDay)} ISK/día`}>
-      <em>Ingreso</em>
-      <span className="isk-amount" title={`${formatIsk(perHour)} ISK/h`}>
-        <span className="isk-amount-num">{formatCompactIsk(perHour)}/h</span>
-        <IskIcon />
-      </span>
-      <span className="isk-amount" title={`${formatIsk(perDay)} ISK/día`}>
-        <span className="isk-amount-num">{formatCompactIsk(perDay)}/día</span>
-        <IskIcon />
-      </span>
+    <div className="planet-income" title={showIncome ? `Ingreso proyectado al ritmo actual. ${formatIsk(perHour)} ISK/h · ${formatIsk(perDay)} ISK/día` : `Estimado final: ${formatIsk(estimatedFinal)} ISK. Lo que hay y lo que se está fabricando.`}>
+      {showIncome && (
+        <>
+          <em>Ingreso</em>
+          <span className="isk-amount" title={`${formatIsk(perHour)} ISK/h`}>
+            <span className="isk-amount-num">{formatCompactIsk(perHour)}/h</span>
+            <IskIcon />
+          </span>
+          <span className="isk-amount" title={`${formatIsk(perDay)} ISK/día`}>
+            <span className="isk-amount-num">{formatCompactIsk(perDay)}/día</span>
+            <IskIcon />
+          </span>
+        </>
+      )}
       {showFinal && (
         <>
           <em>Estimado</em>
@@ -928,9 +965,6 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
         </div>
         <div className="planet-facts">
           <span>{colony.planetType}</span>
-          {colonyProducing(colony) && (
-            <IncomeRate perHour={colony.incomePerHour ?? 0} estimatedFinal={colonyEstimate(colony)} />
-          )}
         </div>
         <div className="view-toggle planet-mode" role="group" aria-label={`Vista de ${colony.name}`}>
           <button type="button" aria-pressed={mode === 'simple'} className={mode === 'simple' ? 'active' : ''} onClick={() => setMode('simple')}>
@@ -940,6 +974,9 @@ function Colony({ colony, now }: { colony: PlanetColony; now: number }) {
             Detalle
           </button>
         </div>
+        {colonyManufacturing(colony, now) && (Math.abs(colonyIncomePerHour(colony, now)) >= 0.5 || colonyEstimate(colony) > 0) && (
+          <IncomeRate perHour={colonyIncomePerHour(colony, now)} estimatedFinal={colonyEstimate(colony)} />
+        )}
       </header>
       {lines.length === 0 ? (
         <p className="empty">Sin instalaciones.</p>
@@ -1010,11 +1047,6 @@ export const Planetary = memo(function Planetary() {
   if (!profile) return null
 
   const landed = colonies == null ? null : arrivedIsk(colonies)
-  const producing = colonies?.filter(colonyProducing) ?? []
-  const incomePerHour = producing.length === 0 ? null : producing.reduce((sum, colony) => sum + (colony.incomePerHour ?? 0), 0)
-  const estimatedFinal = producing.length === 0 ? null : producing.reduce((sum, colony) => sum + colonyEstimate(colony), 0)
-  const showIncome = incomePerHour != null && Math.abs(incomePerHour) >= 0.5
-  const showEstimate = showIncome && estimatedFinal != null && estimatedFinal > 0
 
   return (
     <div className="stack">
@@ -1026,33 +1058,12 @@ export const Planetary = memo(function Planetary() {
               Actualizar permisos
             </button>
           )}
-        {(showIncome || showEstimate || landed != null) && (
-          <div className="inv-summary" aria-label="Ingreso proyectado, estimado final y valor actual de las colonias">
-            {showIncome && incomePerHour != null && (
-              <span className="inv-stat" title={`${formatIsk(incomePerHour)} ISK/h · ${formatIsk(incomePerHour * 24)} ISK/día`}>
-                <em>Ingreso</em>
-                <span className="isk-amount">
-                  <span className="isk-amount-num">{formatCompactIsk(incomePerHour)}/h</span>
-                  <IskIcon />
-                </span>
-                <span className="isk-amount">
-                  <span className="isk-amount-num">{formatCompactIsk(incomePerHour * 24)}/día</span>
-                  <IskIcon />
-                </span>
-              </span>
-            )}
-            {showEstimate && estimatedFinal != null && (
-              <span className="inv-stat" title={`Estimado final: ${formatIsk(estimatedFinal)} ISK. Lo que hay y lo que se está fabricando.`}>
-                <em>Estimado</em>
-                <Isk value={estimatedFinal} />
-              </span>
-            )}
-            {landed != null && (
-              <span className="inv-stat">
-                <em>Valor actual</em>
-                <Isk value={landed} />
-              </span>
-            )}
+        {landed != null && (
+          <div className="inv-summary" aria-label="Valor actual de las colonias">
+            <span className="inv-stat">
+              <em>Valor actual</em>
+              <Isk value={landed} />
+            </span>
           </div>
         )}
         </div>
