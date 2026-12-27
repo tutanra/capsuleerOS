@@ -1,6 +1,8 @@
 import { app, BrowserWindow, Menu, ipcMain, screen, type Rectangle } from 'electron'
 import { join } from 'node:path'
-import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, hubDepth, itemHistory, itemMarket, listCharacters, listIndustry, loadColonies, quoteIndustry, removeCharacter, reorderCharacters, searchMarketTypes, skillDescription, systemDepth } from './eve'
+import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, hubDepth, itemHistory, itemMarket, listCharacters, listIndustry, loadColonies, loadKillmailFeed, loadKillmailTops, loadKillmails, openZkillKill, quoteAppraisal, quoteIndustry, removeCharacter, reorderCharacters, resolveAppraisalLines, searchMarketTypes, skillDescription, systemDepth } from './eve'
+import type { ParsedAppraisalLine } from '../shared/appraisal'
+import type { AppraisalItem } from '../renderer/src/types'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readStore, writeStore, type WindowState } from './store'
 import { checkForUpdates, currentUpdate, installUpdate, startUpdates } from './update'
 
@@ -111,6 +113,24 @@ ipcMain.handle('market:orders', (_event, characterId: number, regionId: number, 
 )
 ipcMain.handle('market:history', (_event, regionId: number, typeId: number) => itemHistory(regionId, typeId))
 ipcMain.handle('skills:description', (_event, typeId: number) => skillDescription(typeId))
+ipcMain.handle('kills:board', (_event, characterId: number) => loadKillmails(characterId))
+ipcMain.handle(
+  'kills:feed',
+  (_event, characterId: number, kind: 'character' | 'corporation' | 'alliance', side: 'all' | 'kills' | 'losses', period: 'allTime' | 'days30' | 'month' | 'year') =>
+    loadKillmailFeed(characterId, kind, side, period)
+)
+ipcMain.handle(
+  'kills:tops',
+  (event, characterId: number, kind: 'character' | 'corporation' | 'alliance', side: 'all' | 'kills' | 'losses', period: 'allTime' | 'days30' | 'month' | 'year', token: number) =>
+    loadKillmailTops(characterId, kind, side, period, (tops) => {
+      if (!event.sender.isDestroyed()) event.sender.send('kills:tops-progress', { token, ...tops })
+    })
+)
+ipcMain.handle('kills:open', (_event, killId: number) => openZkillKill(killId))
+ipcMain.handle('appraisal:resolve', (_event, lines: ParsedAppraisalLine[]) => resolveAppraisalLines(lines))
+ipcMain.handle('appraisal:quote', (_event, characterId: number, hubId: string, items: AppraisalItem[]) =>
+  quoteAppraisal(characterId, hubId, items)
+)
 ipcMain.handle('planets:colonies', (_event, characterId: number) => loadColonies(characterId))
 ipcMain.handle('industry:list', (_event, characterId: number) => listIndustry(characterId))
 ipcMain.handle('industry:quote', (_event, characterId: number, typeId: number, systemId: number, me: number | null, hubId: string) =>

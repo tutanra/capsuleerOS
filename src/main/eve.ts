@@ -18,11 +18,29 @@ import type {
   IndustryQuote,
   Skill,
   SkillGroup,
-  TrainingJob
+  TrainingJob,
+  KillEntityKind,
+  KillEntityStats,
+  KillGroupStat,
+  KillmailBoard,
+  KillmailFeed,
+  KillmailTops,
+  KillmailRow,
+  KillMonthPoint,
+  KillPeriod,
+  KillSide,
+  KillSpace,
+  KillStatsPeriod,
+  KillTopEntry,
+  AppraisalItem,
+  AppraisalLine,
+  AppraisalQuote,
+  AppraisalResolved
 } from '../renderer/src/types'
 import marketTypes from '../shared/market-types.json'
 import { EVE_CLIENT_ID, EVE_SCOPES, REDIRECT_PORT, REDIRECT_URI } from '../shared/eve'
 import { facilityMaterialBonus, tradeHub } from '../shared/industry'
+import type { ParsedAppraisalLine } from '../shared/appraisal'
 import { projectContents, projectFinalValue, projectIncome, schematicCycle, schematicInputs, schematicMaterials, schematicOutput, type SimPin } from './planetSim'
 import { readStore, writeStore, type StoredAccount } from './store'
 
@@ -1098,6 +1116,8 @@ async function buildProfile(accessToken: string, claims: EveClaims): Promise<Cha
       name: claims.name,
       corp: corporation.name,
       alliance: alliance?.name ?? 'Sin alianza',
+      corporationId: info.corporation_id,
+      allianceId: info.alliance_id,
       system,
       regionId,
       region: regionName,
@@ -2400,4 +2420,1364 @@ export async function systemDepth(characterId: number, typeId: number, systemId:
     [...book.rows.filter((row) => row.system_id === systemId), ...structures.orders.filter((row) => row.type_id === typeId)],
     book.truncated || structures.truncated
   )
+}
+
+const USER_AGENT = 'capsuleerOS/0.3.0 (https://github.com/tutanra/capsuleerOS)'
+const ZKILL_CACHE_MS = 10 * 60_000
+const ZKILL_GAP_MS = 150
+const ZKILL_PAGE_CAP = 20_000
+
+type ZkillMonth = {
+  year?: number
+  month?: number
+  shipsDestroyed?: number
+  shipsLost?: number
+  iskDestroyed?: number
+  iskLost?: number
+}
+
+type ZkillGroup = {
+  groupID?: number
+  shipsDestroyed?: number
+  shipsLost?: number
+}
+
+type ZkillTopRow = {
+  kills?: number
+  isk?: number
+  characterID?: number
+  corporationID?: number
+  shipTypeID?: number
+}
+
+type ZkillTopList = {
+  type?: string
+  data?: ZkillTopRow[]
+}
+
+type ZkillStats = {
+  shipsDestroyed?: number
+  shipsLost?: number
+  iskDestroyed?: number
+  iskLost?: number
+  months?: Record<string, ZkillMonth>
+  groups?: Record<string, ZkillGroup>
+  topAllTime?: ZkillTopList[]
+  info?: { id?: number; name?: string }
+  error?: string
+}
+
+type ZkillMail = {
+  killmail_id?: number
+  killmail_time?: string
+  solar_system_id?: number
+  victim?: { character_id?: number; corporation_id?: number; alliance_id?: number; ship_type_id?: number }
+  attackers?: Array<{
+    character_id?: number
+    corporation_id?: number
+    alliance_id?: number
+    ship_type_id?: number
+    final_blow?: boolean
+  }>
+  zkb?: { totalValue?: number; solo?: boolean; labels?: string[] }
+}
+
+const zkillCache = new Map<string, { until: number; data: ZkillStats }>()
+const zkillFeedCache = new Map<string, { until: number; data: ZkillMail[] }>()
+const completeMailCache = new Map<string, { until: number; mails: ZkillMail[] }>()
+let zkillNextAt = 0
+let zkillBlockedUntil = 0
+let zkillPumping = false
+let killFetchEpoch = 0
+const zkillWaiters: Array<{ patient: boolean; resolve: (allowed: boolean) => void }> = []
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function zkillRetryMs(response: Response, attempt: number): number {
+  const retryAfter = Number(response.headers.get('retry-after'))
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return retryAfter * 1000
+  return 1200 * (attempt + 1)
+}
+
+function markZkillBlocked(waitMs: number): void {
+  zkillBlockedUntil = Math.max(zkillBlockedUntil, Date.now() + Math.max(waitMs, 1000))
+}
+
+function zkillBlocked(): boolean {
+  return zkillBlockedUntil > Date.now()
+}
+
+function beginKillFetch(): number {
+  killFetchEpoch += 1
+  return killFetchEpoch
+}
+
+function killFetchCurrent(epoch: number): boolean {
+  return epoch === killFetchEpoch
+}
+
+async function pumpZkillQueue(): Promise<void> {
+  if (zkillPumping) return
+  zkillPumping = true
+  while (zkillWaiters.length > 0) {
+    const impatient = zkillWaiters.findIndex((waiter) => !waiter.patient)
+    if (impatient < 0 && zkillBlocked()) {
+      await sleep(Math.min(250, Math.max(50, zkillBlockedUntil - Date.now())))
+      continue
+    }
+    const waiter = zkillWaiters.splice(impatient >= 0 ? impatient : 0, 1)[0]!
+    let allowed = true
+    if (!waiter.patient && zkillBlocked()) {
+      allowed = false
+    } else {
+      const wait = Math.max(0, zkillNextAt - Date.now())
+      if (wait > 0) await sleep(wait)
+      if (!waiter.patient && zkillBlocked()) allowed = false
+      else zkillNextAt = Date.now() + ZKILL_GAP_MS
+    }
+    waiter.resolve(allowed)
+  }
+  zkillPumping = false
+}
+
+function waitForZkillSlot(patient: boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    zkillWaiters.push({ patient, resolve })
+    void pumpZkillQueue()
+  })
+}
+const systemInfoCache = new Map<number, { name: string; security: number } | null>()
+const groupInfoCache = new Map<number, { name: string; categoryId: number } | null>()
+const marketTypeByName = new Map(marketTypes.map((type) => [type.name.toLocaleLowerCase('en'), type]))
+const marketTypeById = new Map(marketTypes.map((type) => [type.id, type.name]))
+
+function emptyKillPeriod(): KillStatsPeriod {
+  return { shipsDestroyed: 0, shipsLost: 0, iskDestroyed: 0, iskLost: 0 }
+}
+
+function killPeriod(row: {
+  shipsDestroyed?: number
+  shipsLost?: number
+  iskDestroyed?: number
+  iskLost?: number
+} | null | undefined): KillStatsPeriod {
+  return {
+    shipsDestroyed: row?.shipsDestroyed ?? 0,
+    shipsLost: row?.shipsLost ?? 0,
+    iskDestroyed: row?.iskDestroyed ?? 0,
+    iskLost: row?.iskLost ?? 0
+  }
+}
+
+function currentMonthKey(): { key: string; label: string; year: number; month: number; yearLabel: string } {
+  const now = new Date()
+  const year = now.getUTCFullYear()
+  const month = now.getUTCMonth() + 1
+  const label = new Intl.DateTimeFormat('es-ES', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(now)
+  return { key: `${year}${String(month).padStart(2, '0')}`, label, year, month, yearLabel: String(year) }
+}
+
+function addKillPeriod(left: KillStatsPeriod, right: KillStatsPeriod): KillStatsPeriod {
+  return {
+    shipsDestroyed: left.shipsDestroyed + right.shipsDestroyed,
+    shipsLost: left.shipsLost + right.shipsLost,
+    iskDestroyed: left.iskDestroyed + right.iskDestroyed,
+    iskLost: left.iskLost + right.iskLost
+  }
+}
+
+function scaleKillPeriod(period: KillStatsPeriod, factor: number): KillStatsPeriod {
+  return {
+    shipsDestroyed: Math.round(period.shipsDestroyed * factor),
+    shipsLost: Math.round(period.shipsLost * factor),
+    iskDestroyed: period.iskDestroyed * factor,
+    iskLost: period.iskLost * factor
+  }
+}
+
+function yearPeriod(stats: ZkillStats | null, year: number): KillStatsPeriod {
+  if (!stats?.months) return emptyKillPeriod()
+  const prefix = String(year)
+  return Object.entries(stats.months).reduce((total, [key, row]) => {
+    if (!key.startsWith(prefix)) return total
+    return addKillPeriod(total, killPeriod(row))
+  }, emptyKillPeriod())
+}
+
+function days30FromMonths(stats: ZkillStats | null): KillStatsPeriod {
+  if (!stats?.months) return emptyKillPeriod()
+  const now = Date.now()
+  const start = now - 30 * 24 * 60 * 60 * 1000
+  let total = emptyKillPeriod()
+  for (const [key, row] of Object.entries(stats.months)) {
+    const year = Number(key.slice(0, 4))
+    const month = Number(key.slice(4))
+    if (!year || !month) continue
+    const monthStart = Date.UTC(year, month - 1, 1)
+    const monthEnd = Date.UTC(year, month, 1)
+    const overlapStart = Math.max(start, monthStart)
+    const overlapEnd = Math.min(now, monthEnd)
+    if (overlapEnd <= overlapStart) continue
+    const factor = (overlapEnd - overlapStart) / (monthEnd - monthStart)
+    total = addKillPeriod(total, factor >= 0.999 ? killPeriod(row) : scaleKillPeriod(killPeriod(row), factor))
+  }
+  return total
+}
+
+function mailTime(mail: ZkillMail): number {
+  const time = Date.parse(mail.killmail_time ?? '')
+  return Number.isFinite(time) ? time : 0
+}
+
+function mailIsLoss(mail: ZkillMail, kind: KillEntityKind, entityId: number): boolean {
+  if (kind === 'character') return mail.victim?.character_id === entityId
+  if (kind === 'corporation') return mail.victim?.corporation_id === entityId
+  return mail.victim?.alliance_id === entityId
+}
+
+function statsFromMails(mails: ZkillMail[], kind: KillEntityKind, entityId: number): KillStatsPeriod {
+  const total = emptyKillPeriod()
+  for (const mail of mails) {
+    const value = mail.zkb?.totalValue ?? 0
+    if (mailIsLoss(mail, kind, entityId)) {
+      total.shipsLost += 1
+      total.iskLost += value
+    } else {
+      total.shipsDestroyed += 1
+      total.iskDestroyed += value
+    }
+  }
+  return total
+}
+
+function monthFeedPath(
+  sidePath: string,
+  kind: KillEntityKind,
+  entityId: number,
+  year: number,
+  month: number,
+  page = 1
+): string {
+  const pagePath = page > 1 ? `page/${page}/` : ''
+  return `${sidePath}${entityPath(kind)}/${entityId}/year/${year}/month/${month}/${pagePath}`
+}
+
+function mergeMails(chunks: Array<ZkillMail[] | null | undefined>): ZkillMail[] {
+  const seen = new Set<number>()
+  const mails: ZkillMail[] = []
+  for (const chunk of chunks) {
+    if (!chunk) continue
+    for (const mail of chunk) {
+      const id = mail.killmail_id ?? 0
+      if (id > 0 && seen.has(id)) continue
+      if (id > 0) seen.add(id)
+      mails.push(mail)
+    }
+  }
+  return mails
+}
+
+function monthsCoveringDays30(): Array<{ year: number; month: number }> {
+  const now = new Date()
+  const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const months: Array<{ year: number; month: number }> = []
+  const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1))
+  const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+  while (cursor.getTime() <= end) {
+    months.push({ year: cursor.getUTCFullYear(), month: cursor.getUTCMonth() + 1 })
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1)
+  }
+  return months
+}
+
+function monthMailEstimate(
+  stats: ZkillStats | null,
+  year: number,
+  month: number,
+  sidePath: string
+): number | undefined {
+  if (sidePath !== '' && sidePath !== 'kills/' && sidePath !== 'losses/') return undefined
+  const row = stats?.months?.[`${year}${String(month).padStart(2, '0')}`]
+  if (!row) return undefined
+  const destroyed = row.shipsDestroyed ?? 0
+  const lost = row.shipsLost ?? 0
+  if (sidePath === 'kills/') return destroyed
+  if (sidePath === 'losses/') return lost
+  return destroyed + lost
+}
+
+function slicePrefixes(sidePath: string): string[] {
+  if (sidePath === '') return ['kills/', 'losses/']
+  if (sidePath === 'kills/' || sidePath === 'losses/') {
+    return ['highsec/', 'lowsec/', 'nullsec/', 'w-space/', 'abyssal/', 'label/loc:pochven/'].map((space) => `${sidePath}${space}`)
+  }
+  if (sidePath.includes('/npc/')) return []
+  return [`${sidePath}npc/0/`, `${sidePath}npc/1/`]
+}
+
+async function loadMonthPages(
+  sidePath: string,
+  kind: KillEntityKind,
+  entityId: number,
+  year: number,
+  month: number,
+  maxPages: number,
+  patient = false,
+  epoch = 0
+): Promise<{ mails: ZkillMail[]; complete: boolean } | null> {
+  const mails: ZkillMail[] = []
+  const pageLimit = Math.min(maxPages, 100)
+  for (let page = 1; page <= pageLimit; page += 1) {
+    if (epoch && !killFetchCurrent(epoch)) return { mails, complete: false }
+    const chunk = await zkillMails(monthFeedPath(sidePath, kind, entityId, year, month, page), patient)
+    if (!chunk) return page === 1 ? null : { mails, complete: false }
+    mails.push(...chunk)
+    if (chunk.length < 200) return { mails, complete: true }
+  }
+  return { mails, complete: false }
+}
+
+async function loadMonthSlice(
+  sidePath: string,
+  kind: KillEntityKind,
+  entityId: number,
+  year: number,
+  month: number,
+  patient = false,
+  estimate?: number,
+  stats: ZkillStats | null = null,
+  epoch = 0
+): Promise<{ mails: ZkillMail[]; complete: boolean } | null> {
+  if (epoch && !killFetchCurrent(epoch)) return { mails: [], complete: false }
+  const prefixes = slicePrefixes(sidePath)
+  if (estimate != null && estimate > ZKILL_PAGE_CAP && prefixes.length > 0) {
+    const parts = await mapPool(prefixes, 1, (prefix) =>
+      loadMonthSlice(prefix, kind, entityId, year, month, patient, monthMailEstimate(stats, year, month, prefix), stats, epoch)
+    )
+    if (parts.every((part) => !part)) return null
+    return {
+      mails: mergeMails(parts.map((part) => part?.mails)),
+      complete: parts.every((part) => part?.complete)
+    }
+  }
+  const loaded = await loadMonthPages(sidePath, kind, entityId, year, month, 100, patient, epoch)
+  if (!loaded || loaded.complete) return loaded
+  if (prefixes.length === 0) return loaded
+  const parts = await mapPool(prefixes, 1, (prefix) =>
+    loadMonthSlice(prefix, kind, entityId, year, month, patient, monthMailEstimate(stats, year, month, prefix), stats, epoch)
+  )
+  if (parts.every((part) => !part)) return loaded
+  return {
+    mails: mergeMails([loaded.mails, ...parts.map((part) => part?.mails)]),
+    complete: parts.every((part) => part?.complete)
+  }
+}
+
+async function loadMonthMails(
+  sidePath: string,
+  kind: KillEntityKind,
+  entityId: number,
+  year: number,
+  month: number,
+  maxPages: number,
+  patient = false,
+  estimate?: number,
+  stats: ZkillStats | null = null,
+  epoch = 0
+): Promise<{ mails: ZkillMail[]; complete: boolean } | null> {
+  if (epoch && !killFetchCurrent(epoch)) return { mails: [], complete: false }
+  if (maxPages >= 100 && estimate != null && estimate > ZKILL_PAGE_CAP) {
+    return loadMonthSlice(sidePath, kind, entityId, year, month, patient, estimate, stats, epoch)
+  }
+  const loaded = await loadMonthPages(sidePath, kind, entityId, year, month, maxPages, patient, epoch)
+  if (!loaded || loaded.complete || maxPages < 100) return loaded
+  return loadMonthSlice(sidePath, kind, entityId, year, month, patient, estimate, stats, epoch)
+}
+
+async function days30Stats(
+  kind: KillEntityKind,
+  entityId: number,
+  stats: ZkillStats | null
+): Promise<KillStatsPeriod> {
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const collected: ZkillMail[] = []
+  let complete = true
+  for (const slot of monthsCoveringDays30().reverse()) {
+    const loaded = await loadMonthMails('', kind, entityId, slot.year, slot.month, 8)
+    if (!loaded) return days30FromMonths(stats)
+    collected.push(...loaded.mails)
+    const oldest = loaded.mails.reduce((min, mail) => Math.min(min, mailTime(mail) || min), Number.POSITIVE_INFINITY)
+    if (loaded.complete || (loaded.mails.length > 0 && oldest < cutoff)) continue
+    complete = false
+    break
+  }
+  if (!complete) return days30FromMonths(stats)
+  return statsFromMails(
+    collected.filter((mail) => mailTime(mail) >= cutoff),
+    kind,
+    entityId
+  )
+}
+
+async function loadPeriodMails(
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide,
+  period: KillPeriod
+): Promise<ZkillMail[] | null> {
+  const month = currentMonthKey()
+  const sidePath = side === 'all' ? '' : `${side}/`
+  if (period === 'month') {
+    return zkillMails(monthFeedPath(sidePath, kind, entityId, month.year, month.month))
+  }
+  if (period === 'allTime') {
+    return zkillMails(`${sidePath}${entityPath(kind)}/${entityId}/`)
+  }
+  if (period === 'year') {
+    const collected: ZkillMail[] = []
+    for (let slot = month.month; slot >= 1; slot -= 1) {
+      const chunk = await zkillMails(monthFeedPath(sidePath, kind, entityId, month.year, slot))
+      if (!chunk) return collected.length > 0 ? collected : null
+      collected.push(...chunk)
+      if (collected.length >= 80) break
+    }
+    return collected
+  }
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const collected: ZkillMail[] = []
+  for (const slot of monthsCoveringDays30().reverse()) {
+    const chunk = await zkillMails(monthFeedPath(sidePath, kind, entityId, slot.year, slot.month))
+    if (!chunk) return collected.length > 0 ? collected : null
+    collected.push(...chunk.filter((mail) => mailTime(mail) >= cutoff))
+    if (collected.length >= 80) break
+    const oldest = chunk.reduce((min, mail) => Math.min(min, mailTime(mail) || min), Number.POSITIVE_INFINITY)
+    if (chunk.length < 200 || oldest < cutoff) continue
+    break
+  }
+  return collected.sort((a, b) => mailTime(b) - mailTime(a))
+}
+
+function emptyTops(): {
+  topCharacters: KillTopEntry[]
+  topCorporations: KillTopEntry[]
+  topShips: KillTopEntry[]
+  topShipsUsed: KillTopEntry[]
+} {
+  return { topCharacters: [], topCorporations: [], topShips: [], topShipsUsed: [] }
+}
+
+function addTop(map: Map<number, { kills: number; isk: number }>, id: number | undefined, isk: number): void {
+  if (!id || id <= 0) return
+  const current = map.get(id)
+  if (current) {
+    current.kills += 1
+    current.isk += isk
+  } else {
+    map.set(id, { kills: 1, isk })
+  }
+}
+
+function rankedTops(map: Map<number, { kills: number; isk: number }>, limit = 100): Array<{ id: number; kills: number; isk: number }> {
+  return [...map.entries()]
+    .map(([id, row]) => ({ id, kills: row.kills, isk: row.isk }))
+    .sort((a, b) => b.kills - a.kills || b.isk - a.isk)
+    .slice(0, limit)
+}
+
+const UNKNOWN_SHIP_TYPE_ID = 0
+
+function addUsedShip(map: Map<number, { kills: number; isk: number }>, shipTypeId: number | undefined, isk: number): void {
+  const id = shipTypeId && shipTypeId > 0 ? shipTypeId : UNKNOWN_SHIP_TYPE_ID
+  const current = map.get(id)
+  if (current) {
+    current.kills += 1
+    current.isk += isk
+  } else {
+    map.set(id, { kills: 1, isk })
+  }
+}
+
+async function namedTopEntries(
+  rows: Array<{ id: number; kills: number; isk: number }>,
+  fallback: string
+): Promise<KillTopEntry[]> {
+  const names = await namesOf(rows.map((row) => row.id).filter((id) => id > 0))
+  return rows.map((row) => ({
+    ...row,
+    name:
+      row.id === UNKNOWN_SHIP_TYPE_ID
+        ? 'Nave desconocida'
+        : (marketTypeById.get(row.id) ?? names.get(row.id) ?? `${fallback} ${row.id}`)
+  }))
+}
+
+function periodMonthSlots(period: KillPeriod): Array<{ year: number; month: number }> {
+  const current = currentMonthKey()
+  if (period === 'month') return [{ year: current.year, month: current.month }]
+  if (period === 'year') {
+    return Array.from({ length: current.month }, (_, index) => ({ year: current.year, month: index + 1 }))
+  }
+  if (period === 'days30') return monthsCoveringDays30()
+  return []
+}
+
+function monthSlotsFromStats(stats: ZkillStats | null): Array<{ year: number; month: number }> {
+  return Object.keys(stats?.months ?? {})
+    .map((key) => ({ year: Number(key.slice(0, 4)), month: Number(key.slice(4)) }))
+    .filter((slot) => slot.year > 0 && slot.month >= 1 && slot.month <= 12)
+    .sort((a, b) => a.year - b.year || a.month - b.month)
+}
+
+async function loadCompletePeriodMails(
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide,
+  period: KillPeriod,
+  epoch: number,
+  onMails?: (mails: ZkillMail[]) => Promise<void>
+): Promise<ZkillMail[]> {
+  const cacheKey = `${kind}:${entityId}:${side}:${period}`
+  const cached = completeMailCache.get(cacheKey)
+  if (cached && cached.until > Date.now()) {
+    if (onMails) await onMails(cached.mails)
+    return cached.mails
+  }
+  const sidePath = side === 'all' ? '' : `${side}/`
+  const cutoff = period === 'days30' ? Date.now() - 30 * 24 * 60 * 60 * 1000 : 0
+  const stats = await zkillStats(entityPath(kind), entityId, true)
+  let slots = period === 'allTime' ? monthSlotsFromStats(stats) : periodMonthSlots(period)
+  if (period === 'allTime' && kind === 'alliance' && slots.length > 24) slots = slots.slice(-24)
+  const chunks: Array<{ mails: ZkillMail[]; complete: boolean } | null> = []
+  const seen = new Set<number>()
+  const mails: ZkillMail[] = []
+  for (const slot of slots) {
+    if (!killFetchCurrent(epoch)) return mails
+    const chunk = await loadMonthMails(
+      sidePath,
+      kind,
+      entityId,
+      slot.year,
+      slot.month,
+      100,
+      true,
+      monthMailEstimate(stats, slot.year, slot.month, sidePath),
+      stats,
+      epoch
+    )
+    chunks.push(chunk)
+    if (!chunk) continue
+    for (const mail of chunk.mails) {
+      const id = mail.killmail_id ?? 0
+      if (id > 0 && seen.has(id)) continue
+      if (cutoff && mailTime(mail) < cutoff) continue
+      if (id > 0) seen.add(id)
+      mails.push(mail)
+    }
+    if (onMails && killFetchCurrent(epoch)) await onMails(mails)
+  }
+  if (chunks.length > 0 && chunks.every((chunk) => chunk?.complete)) {
+    completeMailCache.set(cacheKey, { until: Date.now() + ZKILL_CACHE_MS, mails })
+  }
+  return mails
+}
+
+function memberCharacterTops(
+  mails: ZkillMail[],
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide
+): Array<{ id: number; kills: number; isk: number }> {
+  const map = new Map<number, { kills: number; isk: number }>()
+  for (const mail of mails) {
+    const value = mail.zkb?.totalValue ?? 0
+    const loss = mailIsLoss(mail, kind, entityId)
+    if (side === 'losses') {
+      if (!loss) continue
+      addTop(map, mail.victim?.character_id, value)
+      continue
+    }
+    if (loss) continue
+    const seen = new Set<number>()
+    for (const attacker of mail.attackers ?? []) {
+      const member =
+        kind === 'corporation'
+          ? attacker.corporation_id === entityId
+          : kind === 'alliance'
+            ? attacker.alliance_id === entityId
+            : attacker.character_id === entityId
+      const id = attacker.character_id
+      if (!member || !id || seen.has(id)) continue
+      seen.add(id)
+      addTop(map, id, value)
+    }
+  }
+  return rankedTops(map, Number.POSITIVE_INFINITY)
+}
+
+function characterPeriodScore(
+  stats: ZkillStats | null,
+  period: KillPeriod,
+  side: KillSide
+): { kills: number; isk: number } {
+  const month = currentMonthKey()
+  const row =
+    period === 'month'
+      ? killPeriod(stats?.months?.[month.key])
+      : period === 'year'
+        ? yearPeriod(stats, month.year)
+        : period === 'days30'
+          ? days30FromMonths(stats)
+          : killPeriod(stats)
+  if (side === 'losses') return { kills: row.shipsLost, isk: row.iskLost }
+  return { kills: row.shipsDestroyed, isk: row.iskDestroyed }
+}
+
+async function alliancePeriodCharacterTops(
+  allianceId: number,
+  characterId: number,
+  side: KillSide,
+  period: KillPeriod
+): Promise<Array<{ id: number; kills: number; isk: number }>> {
+  const stats = await zkillStats('allianceID', allianceId)
+  const ids = [
+    ...new Set([
+      characterId,
+      ...topRows(stats, 'character', (row) => row.characterID, 100).map((row) => row.id)
+    ])
+  ].filter((id) => id > 0)
+  const rows = await mapPool(ids, 1, async (id) => {
+    const score = characterPeriodScore(await zkillStats('characterID', id, true), period, side)
+    return { id, ...score }
+  })
+  return rows.filter((row) => row.kills > 0).sort((a, b) => b.kills - a.kills || b.isk - a.isk).slice(0, 100)
+}
+
+async function periodTopCharacters(
+  kind: KillEntityKind,
+  entityId: number,
+  characterId: number,
+  side: KillSide,
+  period: KillPeriod,
+  mails: ZkillMail[]
+): Promise<KillTopEntry[]> {
+  if (kind === 'character') return []
+  if (kind === 'alliance' && period !== 'allTime') {
+    return namedTopEntries(await alliancePeriodCharacterTops(entityId, characterId, side, period), 'Piloto')
+  }
+  return namedTopEntries(memberCharacterTops(mails, kind, entityId, side), 'Piloto')
+}
+
+function entityKillShip(mail: ZkillMail, kind: KillEntityKind, entityId: number): number | undefined {
+  if (kind === 'character') {
+    return mail.attackers?.find((row) => row.character_id === entityId)?.ship_type_id
+  }
+  const members = (mail.attackers ?? []).filter((row) =>
+    kind === 'corporation' ? row.corporation_id === entityId : row.alliance_id === entityId
+  )
+  return (
+    members.find((row) => row.final_blow && row.ship_type_id)?.ship_type_id ??
+    members.find((row) => row.ship_type_id)?.ship_type_id ??
+    members[0]?.ship_type_id
+  )
+}
+
+function characterCorporationTops(
+  mails: ZkillMail[],
+  characterId: number,
+  side: KillSide
+): Array<{ id: number; kills: number; isk: number }> {
+  const map = new Map<number, { kills: number; isk: number }>()
+  for (const mail of mails) {
+    const value = mail.zkb?.totalValue ?? 0
+    const loss = mail.victim?.character_id === characterId
+    if (side === 'losses') {
+      if (!loss) continue
+      addTop(map, mail.victim?.corporation_id, value)
+      continue
+    }
+    if (loss) continue
+    const attacker = mail.attackers?.find((row) => row.character_id === characterId)
+    addTop(map, attacker?.corporation_id, value)
+  }
+  return rankedTops(map)
+}
+
+function allianceCorporationTops(
+  mails: ZkillMail[],
+  allianceId: number,
+  side: KillSide
+): Array<{ id: number; kills: number; isk: number }> {
+  const map = new Map<number, { kills: number; isk: number }>()
+  for (const mail of mails) {
+    const value = mail.zkb?.totalValue ?? 0
+    const loss = mail.victim?.alliance_id === allianceId
+    if (side === 'losses') {
+      if (!loss) continue
+      const blow = mail.attackers?.find((row) => row.final_blow)
+      addTop(map, blow?.corporation_id, value)
+      continue
+    }
+    if (loss) continue
+    addTop(map, mail.victim?.corporation_id, value)
+  }
+  return rankedTops(map, Number.POSITIVE_INFINITY)
+}
+
+async function periodTopCorporations(
+  kind: KillEntityKind,
+  entityId: number,
+  characterId: number,
+  side: KillSide,
+  period: KillPeriod,
+  mails: ZkillMail[]
+): Promise<KillTopEntry[]> {
+  if (kind === 'character') {
+    if (period === 'allTime') return []
+    return namedTopEntries(characterCorporationTops(mails, characterId, side), 'Corporación')
+  }
+  if (kind !== 'alliance') return []
+  return namedTopEntries(allianceCorporationTops(mails, entityId, side), 'Corporación')
+}
+
+function entityDestroyedShipTops(
+  mails: ZkillMail[],
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide
+): Array<{ id: number; kills: number; isk: number }> {
+  const map = new Map<number, { kills: number; isk: number }>()
+  for (const mail of mails) {
+    const loss = mailIsLoss(mail, kind, entityId)
+    if (side === 'losses') {
+      if (!loss) continue
+    } else if (loss) {
+      continue
+    }
+    addTop(map, mail.victim?.ship_type_id, mail.zkb?.totalValue ?? 0)
+  }
+  return rankedTops(map, Number.POSITIVE_INFINITY)
+}
+
+function entityUsedShipTops(
+  mails: ZkillMail[],
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide
+): Array<{ id: number; kills: number; isk: number }> {
+  const map = new Map<number, { kills: number; isk: number }>()
+  for (const mail of mails) {
+    const value = mail.zkb?.totalValue ?? 0
+    const loss = mailIsLoss(mail, kind, entityId)
+    if (side === 'losses') {
+      if (!loss) continue
+      addUsedShip(map, mail.victim?.ship_type_id, value)
+      continue
+    }
+    if (loss) continue
+    addUsedShip(map, entityKillShip(mail, kind, entityId), value)
+  }
+  return rankedTops(map, Number.POSITIVE_INFINITY)
+}
+
+async function periodShipTops(
+  kind: KillEntityKind,
+  entityId: number,
+  side: KillSide,
+  mails: ZkillMail[]
+): Promise<{ topShips: KillTopEntry[]; topShipsUsed: KillTopEntry[] }> {
+  const [topShips, topShipsUsed] = await Promise.all([
+    namedTopEntries(entityDestroyedShipTops(mails, kind, entityId, side), 'Nave'),
+    namedTopEntries(entityUsedShipTops(mails, kind, entityId, side), 'Nave')
+  ])
+  return { topShips, topShipsUsed }
+}
+
+function emptyFeedNotice(period: KillPeriod): string {
+  if (period === 'month') return 'No hay killmails este mes.'
+  if (period === 'year') return 'No hay killmails este año.'
+  if (period === 'days30') return 'No hay killmails en los últimos 30 días.'
+  return 'No hay killmails recientes.'
+}
+
+function isKillPeriod(value: string): value is KillPeriod {
+  return value === 'allTime' || value === 'days30' || value === 'month' || value === 'year'
+}
+
+async function zkillStats(
+  entityType: 'characterID' | 'corporationID' | 'allianceID',
+  entityId: number,
+  patient = false
+): Promise<ZkillStats | null> {
+  const key = `${entityType}:${entityId}`
+  const cached = zkillCache.get(key)
+  if (cached && cached.until > Date.now()) return cached.data
+  const attempts = patient ? 4 : 2
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const allowed = await waitForZkillSlot(patient)
+    if (!allowed) return cached?.data ?? null
+    try {
+      const response = await fetch(`https://zkillboard.com/api/stats/${entityType}/${entityId}/`, {
+        headers: { Accept: 'application/json', 'Accept-Encoding': 'gzip', 'User-Agent': USER_AGENT }
+      })
+      if (response.status === 429) {
+        markZkillBlocked(zkillRetryMs(response, attempt))
+        if (!patient) return cached?.data ?? null
+        continue
+      }
+      if (!response.ok) return cached?.data ?? null
+      const data = (await response.json()) as ZkillStats
+      if (data.error) return cached?.data ?? null
+      zkillCache.set(key, { until: Date.now() + ZKILL_CACHE_MS, data })
+      return data
+    } catch {
+      if (attempt + 1 < attempts) await sleep(1200 * (attempt + 1))
+    }
+  }
+  return cached?.data ?? null
+}
+
+function monthSeries(stats: ZkillStats | null): KillMonthPoint[] {
+  const now = new Date()
+  const points: KillMonthPoint[] = []
+  for (let offset = 11; offset >= 0; offset -= 1) {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1))
+    const year = date.getUTCFullYear()
+    const month = date.getUTCMonth() + 1
+    const key = `${year}${String(month).padStart(2, '0')}`
+    const row = stats?.months?.[key]
+    points.push({
+      key,
+      label: new Intl.DateTimeFormat('es-ES', { month: 'short', timeZone: 'UTC' }).format(date).replace('.', ''),
+      shipsDestroyed: row?.shipsDestroyed ?? 0,
+      shipsLost: row?.shipsLost ?? 0,
+      iskDestroyed: row?.iskDestroyed ?? 0,
+      iskLost: row?.iskLost ?? 0
+    })
+  }
+  return points
+}
+
+async function groupInfo(groupId: number): Promise<{ name: string; categoryId: number } | null> {
+  if (groupInfoCache.has(groupId)) return groupInfoCache.get(groupId) ?? null
+  try {
+    const row = await esi<{ name: string; category_id: number }>(`/universe/groups/${groupId}/?language=en`)
+    const info = { name: row.name, categoryId: row.category_id }
+    groupInfoCache.set(groupId, info)
+    return info
+  } catch {
+    groupInfoCache.set(groupId, null)
+    return null
+  }
+}
+
+async function groupSeries(stats: ZkillStats | null): Promise<KillGroupStat[]> {
+  if (!stats?.groups) return []
+  const candidates = Object.values(stats.groups)
+    .map((row) => ({
+      groupId: row.groupID ?? 0,
+      shipsDestroyed: row.shipsDestroyed ?? 0,
+      shipsLost: row.shipsLost ?? 0
+    }))
+    .filter((row) => row.groupId > 0 && row.shipsDestroyed + row.shipsLost > 0)
+    .sort((a, b) => b.shipsDestroyed + b.shipsLost - (a.shipsDestroyed + a.shipsLost))
+    .slice(0, 16)
+  const infos = await mapPool(candidates, 6, (row) => groupInfo(row.groupId))
+  return candidates
+    .map((row, index) => {
+      const info = infos[index]
+      if (!info || info.categoryId !== 6) return null
+      return { ...row, name: info.name }
+    })
+    .filter((row): row is KillGroupStat => row != null)
+    .slice(0, 8)
+}
+
+function topRows(
+  stats: ZkillStats | null,
+  type: string,
+  idOf: (row: ZkillTopRow) => number | undefined,
+  limit = 10
+): Array<{ id: number; kills: number; isk: number }> {
+  const list = stats?.topAllTime?.find((entry) => entry.type === type)?.data ?? []
+  return list
+    .map((row) => ({ id: idOf(row) ?? 0, kills: row.kills ?? 0, isk: row.isk ?? 0 }))
+    .filter((row) => row.id > 0)
+    .slice(0, limit)
+}
+
+async function topLists(stats: ZkillStats | null): Promise<{
+  topCharacters: KillTopEntry[]
+  topCorporations: KillTopEntry[]
+  topShips: KillTopEntry[]
+  topShipsUsed: KillTopEntry[]
+}> {
+  const characters = topRows(stats, 'character', (row) => row.characterID, 100)
+  const corporations = topRows(stats, 'corporation', (row) => row.corporationID, 100)
+  const ships = topRows(stats, 'ship', (row) => row.shipTypeID, 100)
+  const names = await namesOf([...characters, ...corporations, ...ships].map((row) => row.id))
+  const named = (rows: Array<{ id: number; kills: number; isk: number }>, fallback: string): KillTopEntry[] =>
+    rows.map((row) => ({
+      ...row,
+      name: marketTypeById.get(row.id) ?? names.get(row.id) ?? `${fallback} ${row.id}`
+    }))
+  const used = named(ships, 'Nave')
+  return {
+    topCharacters: named(characters, 'Piloto'),
+    topCorporations: named(corporations, 'Corporación'),
+    topShips: [],
+    topShipsUsed: used
+  }
+}
+
+async function entityFromStats(
+  id: number,
+  fallback: string,
+  stats: ZkillStats | null,
+  monthKey: string,
+  year: number,
+  kind: KillEntityKind
+): Promise<KillEntityStats> {
+  const tops = await topLists(stats)
+  return {
+    id,
+    name: stats?.info?.name?.trim() || fallback,
+    allTime: stats ? killPeriod(stats) : emptyKillPeriod(),
+    days30: await days30Stats(kind, id, stats),
+    month: stats ? killPeriod(stats.months?.[monthKey]) : emptyKillPeriod(),
+    year: yearPeriod(stats, year),
+    months: monthSeries(stats),
+    groups: await groupSeries(stats),
+    ...tops
+  }
+}
+
+function spaceOf(labels: string[] | undefined): KillSpace | null {
+  if (!labels) return null
+  if (labels.includes('loc:highsec')) return 'highsec'
+  if (labels.includes('loc:lowsec')) return 'lowsec'
+  if (labels.includes('loc:nullsec')) return 'nullsec'
+  if (labels.includes('loc:w-space')) return 'w-space'
+  if (labels.includes('loc:abyssal')) return 'abyssal'
+  if (labels.includes('loc:pochven')) return 'pochven'
+  return null
+}
+
+async function systemInfo(systemId: number): Promise<{ name: string; security: number } | null> {
+  if (systemInfoCache.has(systemId)) return systemInfoCache.get(systemId) ?? null
+  try {
+    const row = await esi<{ name: string; security_status: number }>(`/universe/systems/${systemId}/`)
+    const info = { name: row.name, security: row.security_status }
+    systemInfoCache.set(systemId, info)
+    return info
+  } catch {
+    systemInfoCache.set(systemId, null)
+    return null
+  }
+}
+
+async function zkillMails(path: string, patient = false): Promise<ZkillMail[] | null> {
+  const cached = zkillFeedCache.get(path)
+  if (cached && cached.until > Date.now()) return cached.data
+  const attempts = patient ? 4 : 2
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const allowed = await waitForZkillSlot(patient)
+    if (!allowed) return cached?.data ?? null
+    try {
+      const response = await fetch(`https://zkillboard.com/api/${path}`, {
+        headers: { Accept: 'application/json', 'Accept-Encoding': 'gzip', 'User-Agent': USER_AGENT }
+      })
+      if (response.status === 429) {
+        markZkillBlocked(zkillRetryMs(response, attempt))
+        if (!patient) return cached?.data ?? null
+        continue
+      }
+      if (!response.ok) {
+        if (response.status >= 500 && attempt + 1 < attempts) {
+          await sleep(1200 * (attempt + 1))
+          continue
+        }
+        return cached?.data ?? null
+      }
+      const text = await response.text()
+      if (/slow down/i.test(text)) {
+        markZkillBlocked(zkillRetryMs(response, attempt))
+        if (!patient) return cached?.data ?? null
+        continue
+      }
+      const data = JSON.parse(text) as ZkillMail[] | { error?: string }
+      if (!Array.isArray(data)) return cached?.data ?? null
+      zkillFeedCache.set(path, { until: Date.now() + ZKILL_CACHE_MS, data })
+      return data
+    } catch {
+      if (attempt + 1 < attempts) await sleep(1200 * (attempt + 1))
+    }
+  }
+  return cached?.data ?? null
+}
+
+function entityPath(kind: KillEntityKind): 'characterID' | 'corporationID' | 'allianceID' {
+  if (kind === 'corporation') return 'corporationID'
+  if (kind === 'alliance') return 'allianceID'
+  return 'characterID'
+}
+
+export async function loadKillmails(characterId: number): Promise<KillmailBoard> {
+  const month = currentMonthKey()
+  const empty: KillmailBoard = {
+    character: null,
+    corporation: null,
+    alliance: null,
+    monthLabel: month.label,
+    yearLabel: month.yearLabel,
+    notice: 'No se han podido leer las estadísticas de killmail.'
+  }
+  if (!Number.isInteger(characterId) || characterId <= 0) return empty
+  beginKillFetch()
+  try {
+    const info = await esi<{ corporation_id: number; alliance_id?: number }>(`/characters/${characterId}/`)
+    const [characterStats, corpStats, allianceStats, names] = await Promise.all([
+      zkillStats('characterID', characterId),
+      zkillStats('corporationID', info.corporation_id),
+      info.alliance_id ? zkillStats('allianceID', info.alliance_id) : Promise.resolve(null),
+      namesOf([characterId, info.corporation_id, info.alliance_id ?? 0])
+    ])
+    const notice =
+      !characterStats && !corpStats && !(info.alliance_id && allianceStats)
+        ? zkillBlocked()
+          ? 'zKillboard está limitando las consultas. Vuelve a intentarlo en un momento.'
+          : 'zKillboard no ha respondido. Vuelve a intentarlo en un momento.'
+        : null
+    const [character, corporation, alliance] = await Promise.all([
+      entityFromStats(characterId, names.get(characterId) ?? 'Personaje', characterStats, month.key, month.year, 'character'),
+      entityFromStats(info.corporation_id, names.get(info.corporation_id) ?? 'Corporación', corpStats, month.key, month.year, 'corporation'),
+      info.alliance_id
+        ? entityFromStats(info.alliance_id, names.get(info.alliance_id) ?? 'Alianza', allianceStats, month.key, month.year, 'alliance')
+        : Promise.resolve(null)
+    ])
+    return {
+      character,
+      corporation,
+      alliance,
+      monthLabel: month.label,
+      yearLabel: month.yearLabel,
+      notice
+    }
+  } catch {
+    return empty
+  }
+}
+
+async function resolveKillEntityId(characterId: number, kind: KillEntityKind): Promise<number | null> {
+  if (kind === 'character') return characterId
+  const info = await esi<{ corporation_id: number; alliance_id?: number }>(`/characters/${characterId}/`)
+  if (!info) return null
+  if (kind === 'corporation') return info.corporation_id
+  return info.alliance_id ?? null
+}
+
+function killFeedNotice(): string {
+  return zkillBlocked()
+    ? 'zKillboard está limitando las consultas. Vuelve a intentarlo en un momento.'
+    : 'No se ha podido leer el listado de killmails.'
+}
+
+export async function loadKillmailTops(
+  characterId: number,
+  kind: KillEntityKind,
+  side: KillSide,
+  period: KillPeriod,
+  onProgress?: (tops: KillmailTops) => void
+): Promise<KillmailTops> {
+  if (!Number.isInteger(characterId) || characterId <= 0) return emptyTops()
+  if (kind !== 'character' && kind !== 'corporation' && kind !== 'alliance') return emptyTops()
+  if (side !== 'all' && side !== 'kills' && side !== 'losses') return emptyTops()
+  if (!isKillPeriod(period)) return emptyTops()
+  const epoch = beginKillFetch()
+  let published = emptyTops()
+  const publish = (next: KillmailTops): void => {
+    published = next
+    onProgress?.(next)
+  }
+  try {
+    const entityId = await resolveKillEntityId(characterId, kind)
+    if (!entityId) return emptyTops()
+    const alliancePeriodCharacters = kind === 'alliance' && period !== 'allTime'
+    if (alliancePeriodCharacters) {
+      const topCharacters = await periodTopCharacters(kind, entityId, characterId, side, period, [])
+      if (!killFetchCurrent(epoch)) return published
+      publish({ ...published, topCharacters })
+    }
+    const publishMails = async (mails: ZkillMail[]): Promise<void> => {
+      if (!killFetchCurrent(epoch) || mails.length === 0) return
+      const [topCharacters, topCorporations, shipTops] = await Promise.all([
+        alliancePeriodCharacters
+          ? Promise.resolve(published.topCharacters)
+          : periodTopCharacters(kind, entityId, characterId, side, period, mails),
+        periodTopCorporations(kind, entityId, characterId, side, period, mails),
+        periodShipTops(kind, entityId, side, mails)
+      ])
+      if (!killFetchCurrent(epoch)) return
+      publish({
+        topCharacters,
+        topCorporations,
+        topShips: shipTops.topShips,
+        topShipsUsed: shipTops.topShipsUsed
+      })
+    }
+    const periodMails = await loadCompletePeriodMails(kind, entityId, side, period, epoch, publishMails)
+    if (!killFetchCurrent(epoch)) return published
+    if (periodMails.length === 0) return published
+    await publishMails(periodMails)
+    return published
+  } catch {
+    return published
+  }
+}
+
+export async function loadKillmailFeed(
+  characterId: number,
+  kind: KillEntityKind,
+  side: KillSide,
+  period: KillPeriod
+): Promise<KillmailFeed> {
+  const empty: KillmailFeed = { rows: [], notice: killFeedNotice(), ...emptyTops() }
+  if (!Number.isInteger(characterId) || characterId <= 0) return empty
+  if (kind !== 'character' && kind !== 'corporation' && kind !== 'alliance') return empty
+  if (side !== 'all' && side !== 'kills' && side !== 'losses') return empty
+  if (!isKillPeriod(period)) return empty
+  try {
+    const entityId = await resolveKillEntityId(characterId, kind)
+    if (!entityId) return { rows: [], notice: 'Este personaje no tiene alianza.', ...emptyTops() }
+    const mails = await loadPeriodMails(kind, entityId, side, period)
+    if (!mails) return { ...empty, notice: killFeedNotice() }
+    const sliced = mails.slice(0, 80)
+    const nameIds: number[] = []
+    const systemIds: number[] = []
+    for (const mail of sliced) {
+      if (mail.victim?.character_id) nameIds.push(mail.victim.character_id)
+      if (mail.victim?.corporation_id) nameIds.push(mail.victim.corporation_id)
+      if (mail.victim?.alliance_id) nameIds.push(mail.victim.alliance_id)
+      if (mail.victim?.ship_type_id) nameIds.push(mail.victim.ship_type_id)
+      if (mail.solar_system_id) {
+        nameIds.push(mail.solar_system_id)
+        systemIds.push(mail.solar_system_id)
+      }
+      const blow = mail.attackers?.find((attacker) => attacker.final_blow)
+      if (blow?.character_id) nameIds.push(blow.character_id)
+      if (blow?.corporation_id) nameIds.push(blow.corporation_id)
+    }
+    const [names, systems] = await Promise.all([
+      namesOf(nameIds),
+      mapPool([...new Set(systemIds)], 8, (id) => systemInfo(id))
+    ])
+    const systemById = new Map<number, { name: string; security: number }>()
+    for (const [index, id] of [...new Set(systemIds)].entries()) {
+      const row = systems[index]
+      if (row) systemById.set(id, row)
+    }
+    const rows: KillmailRow[] = []
+    for (const mail of sliced) {
+      const id = mail.killmail_id
+      const shipTypeId = mail.victim?.ship_type_id
+      if (!id || !shipTypeId) continue
+      const victimId = mail.victim?.character_id ?? null
+      const victimCorpId = mail.victim?.corporation_id ?? null
+      const blow = mail.attackers?.find((attacker) => attacker.final_blow)
+      const finalBlowId = blow?.character_id ?? null
+      const finalBlowCorpId = blow?.corporation_id ?? null
+      const systemId = mail.solar_system_id ?? 0
+      const system = systemById.get(systemId)
+      const loss =
+        side === 'losses' ||
+        (kind === 'character' && victimId === entityId) ||
+        (kind === 'corporation' && victimCorpId === entityId) ||
+        (kind === 'alliance' && mail.victim?.alliance_id === entityId)
+      rows.push({
+        id,
+        time: mail.killmail_time ?? '',
+        shipTypeId,
+        shipName: marketTypeById.get(shipTypeId) ?? names.get(shipTypeId) ?? `Tipo ${shipTypeId}`,
+        loss,
+        victimId,
+        victimName: victimId
+          ? names.get(victimId) ?? `Piloto ${victimId}`
+          : victimCorpId
+            ? names.get(victimCorpId) ?? 'NPC'
+            : 'Desconocido',
+        victimCorpId,
+        victimCorp: victimCorpId ? names.get(victimCorpId) ?? '' : '',
+        systemId,
+        systemName: system?.name ?? names.get(systemId) ?? (systemId ? `Sistema ${systemId}` : '—'),
+        security: system?.security ?? null,
+        space: spaceOf(mail.zkb?.labels),
+        value: mail.zkb?.totalValue ?? 0,
+        finalBlowId,
+        finalBlowCorpId,
+        finalBlowName: finalBlowId
+          ? names.get(finalBlowId) ?? `Piloto ${finalBlowId}`
+          : finalBlowCorpId
+            ? names.get(finalBlowCorpId) ?? 'NPC'
+            : 'NPC',
+        attackers: mail.attackers?.length ?? 0,
+        solo: Boolean(mail.zkb?.solo)
+      })
+    }
+    return {
+      rows,
+      notice: rows.length === 0 ? emptyFeedNotice(period) : null,
+      ...emptyTops()
+    }
+  } catch {
+    return empty
+  }
+}
+
+export async function openZkillKill(killId: number): Promise<void> {
+  if (!Number.isInteger(killId) || killId <= 0) return
+  await shell.openExternal(`https://zkillboard.com/kill/${killId}/`)
+}
+
+async function universeIds(names: string[], language: 'en' | 'es'): Promise<Map<string, { id: number; name: string }>> {
+  const found = new Map<string, { id: number; name: string }>()
+  const unique = [...new Set(names.map((name) => name.trim()).filter(Boolean))]
+  for (let index = 0; index < unique.length; index += 100) {
+    const chunk = unique.slice(index, index + 100)
+    try {
+      const response = await fetch(`https://esi.evetech.net/latest/universe/ids/?language=${language}`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT
+        },
+        body: JSON.stringify(chunk)
+      })
+      if (!response.ok) continue
+      const body = (await response.json()) as { inventory_types?: Array<{ id: number; name: string }> }
+      for (const row of body.inventory_types ?? []) {
+        found.set(row.name.toLocaleLowerCase(language === 'es' ? 'es' : 'en'), { id: row.id, name: row.name })
+      }
+    } catch {
+      // Siguiente idioma o siguiente bloque.
+    }
+  }
+  return found
+}
+
+export async function resolveAppraisalLines(lines: ParsedAppraisalLine[]): Promise<AppraisalResolved> {
+  const items: AppraisalItem[] = []
+  const unknown: string[] = []
+  const pending: ParsedAppraisalLine[] = []
+  const merged = new Map<number, AppraisalItem>()
+
+  function add(typeId: number, name: string, qty: number) {
+    const current = merged.get(typeId)
+    if (current) current.qty += qty
+    else merged.set(typeId, { typeId, name, qty })
+  }
+
+  for (const line of lines) {
+    const hit = marketTypeByName.get(line.name.toLocaleLowerCase('en'))
+    if (hit) add(hit.id, hit.name, line.qty)
+    else pending.push(line)
+  }
+
+  if (pending.length > 0) {
+    const english = await universeIds(
+      pending.map((line) => line.name),
+      'en'
+    )
+    const still: ParsedAppraisalLine[] = []
+    for (const line of pending) {
+      const hit = english.get(line.name.toLocaleLowerCase('en'))
+      if (hit) add(hit.id, marketTypeByName.get(hit.name.toLocaleLowerCase('en'))?.name ?? hit.name, line.qty)
+      else still.push(line)
+    }
+    if (still.length > 0) {
+      const spanish = await universeIds(
+        still.map((line) => line.name),
+        'es'
+      )
+      const spanishIds = [...spanish.values()].map((row) => row.id)
+      const englishNames = spanishIds.length > 0 ? await namesOf(spanishIds) : new Map<number, string>()
+      for (const line of still) {
+        const hit = spanish.get(line.name.toLocaleLowerCase('es'))
+        if (!hit) {
+          unknown.push(line.name)
+          continue
+        }
+        add(hit.id, englishNames.get(hit.id) ?? marketTypeByName.get(hit.name.toLocaleLowerCase('en'))?.name ?? hit.name, line.qty)
+      }
+    }
+  }
+
+  items.push(...merged.values())
+  items.sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  return { items, unknown }
+}
+
+export async function quoteAppraisal(characterId: number, hubId: string, items: AppraisalItem[]): Promise<AppraisalQuote> {
+  const hub = tradeHub(hubId)
+  const clean = items.filter((item) => Number.isInteger(item.typeId) && item.typeId > 0 && item.qty > 0)
+  let localName: string | null = null
+  let systemId = 0
+  if (Number.isInteger(characterId) && characterId > 0) {
+    try {
+      const token = await accessToken(characterId)
+      systemId = (await characterSolarSystem(characterId, token)) ?? 0
+      if (systemId > 0) {
+        const names = await namesOf([systemId])
+        localName = names.get(systemId) ?? 'Sistema actual'
+      }
+    } catch {
+      systemId = 0
+    }
+  }
+  const localRegion = systemId > 0 ? await regionOfSystem(systemId) : null
+  const referenceRegion = (await regionOfSystem(hub.systemId)) ?? hub.regionId
+  const structures =
+    characterId > 0 && systemId > 0
+      ? await structureOrdersInSystem(characterId, systemId).catch(() => ({ orders: [], truncated: false }))
+      : { orders: [], truncated: false }
+  const volumes = await typeVolumes(clean.map((item) => item.typeId))
+  let truncated = structures.truncated
+  const lines: AppraisalLine[] = []
+  await mapPool(clean, 6, async (item) => {
+    const referenceBook = await regionOrders(referenceRegion, item.typeId).catch(() => ({
+      rows: [] as RawMarketOrder[],
+      truncated: false,
+      until: 0
+    }))
+    const localBook =
+      localRegion && localRegion !== referenceRegion
+        ? await regionOrders(localRegion, item.typeId).catch(() => ({ rows: [] as RawMarketOrder[], truncated: false, until: 0 }))
+        : localRegion
+          ? referenceBook
+          : null
+    truncated = truncated || referenceBook.truncated || Boolean(localBook?.truncated)
+    const localRows = [...(localBook?.rows ?? []), ...structures.orders.filter((row) => row.type_id === item.typeId)]
+    const volumeInfo = volumes.get(item.typeId)
+    lines.push({
+      typeId: item.typeId,
+      name: item.name,
+      qty: item.qty,
+      volume: (volumeInfo?.packaged ?? volumeInfo?.volume ?? 0) * item.qty,
+      referenceSell: lowestSell(referenceBook.rows, (row) => row.location_id === hub.stationId),
+      referenceBuy: highestBuy(referenceBook.rows, (row) => row.location_id === hub.stationId),
+      localSell: systemId > 0 ? lowestSell(localRows, (row) => row.system_id === systemId) : null,
+      localBuy: systemId > 0 ? highestBuy(localRows, (row) => row.system_id === systemId) : null
+    })
+    return null
+  })
+  lines.sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  return {
+    referenceName: hub.name,
+    localName,
+    localSystemId: systemId > 0 ? systemId : null,
+    localRegionId: localRegion,
+    lines,
+    truncated
+  }
 }

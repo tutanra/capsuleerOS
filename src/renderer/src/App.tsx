@@ -4,9 +4,11 @@ import { Spinner } from './components/Spinner'
 import { Neocom } from './components/Neocom'
 import { TitleBar } from './components/TitleBar'
 import { UpdateBar } from './components/UpdateBar'
+import { Appraisal } from './modules/Appraisal'
 import { Industry } from './modules/Industry'
 import { Inventory } from './modules/Inventory'
 import { ItemMarket } from './modules/ItemMarket'
+import { Killmails } from './modules/Killmails'
 import { Market } from './modules/Market'
 import { Overview } from './modules/Overview'
 import { Planetary } from './modules/Planetary'
@@ -20,7 +22,7 @@ import { MODULES, type ModuleId } from './types'
 export function App() {
   const [module, setModule] = useState<ModuleId>('overview')
   const { profile, adding, refreshingAuth, setAdding, setRefreshingAuth, loadingCharacters, charactersReady } = useCharacter()
-  const needsCharacter = module !== 'settings' && module !== 'prices' && module !== 'wiki'
+  const needsCharacter = module !== 'settings' && module !== 'prices' && module !== 'wiki' && module !== 'appraisal'
 
   return (
     <div className="shell">
@@ -42,6 +44,9 @@ export function App() {
               </div>
               <div className="module-pane" hidden={module !== 'wiki'}>
                 <Wiki />
+              </div>
+              <div className="module-pane" hidden={module !== 'appraisal'}>
+                <Appraisal />
               </div>
               {needsCharacter && loadingCharacters && (
                 <div className="empty-app">
@@ -78,6 +83,9 @@ export function App() {
                   </div>
                   <div className="module-pane" hidden={module !== 'planetary'}>
                     <Planetary key={profile.id} />
+                  </div>
+                  <div className="module-pane" hidden={module !== 'kills'}>
+                    <Killmails key={profile.id} />
                   </div>
                 </>
               )}

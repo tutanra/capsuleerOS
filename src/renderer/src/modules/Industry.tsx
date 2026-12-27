@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useState } from 'react'
 import { ClearableInput } from '../components/ClearableInput'
 import { Isk } from '../components/Isk'
+import { OrderList } from '../components/OrderDepth'
 import { Spinner } from '../components/Spinner'
 import { TypeIcon } from '../components/TypeIcon'
 import { formatNum } from '../lib/format'
@@ -8,7 +9,7 @@ import { usePaneWidth } from '../lib/paneWidth'
 import { useCharacter } from '../state/character'
 import { useSettings } from '../state/settings'
 import { matchingStructureBonuses, materialNeed, structureMaterialBonus, tradeHub, type StructureBonus } from '../../../shared/industry'
-import type { IndustryBlueprint, IndustryCatalog, IndustryDepth, IndustryDepthOrder, IndustryMaterial, IndustryQuote, ModuleId } from '../types'
+import type { IndustryBlueprint, IndustryCatalog, IndustryDepth, IndustryMaterial, IndustryQuote, ModuleId } from '../types'
 
 function characterIdOf(profileId: string): number | null {
   const id = profileId.startsWith('eve-') ? Number(profileId.slice(4)) : Number.NaN
@@ -107,47 +108,6 @@ function buildJob(quote: IndustryQuote, runs: number, facility = 0) {
   }
 }
 
-function DepthSide({
-  title,
-  tone,
-  orders,
-  count,
-  volume
-}: {
-  title: string
-  tone: 'sell' | 'buy'
-  orders: IndustryDepthOrder[]
-  count: number
-  volume: number
-}) {
-  const max = orders.reduce((peak, order) => Math.max(peak, order.volume), 0)
-  let running = 0
-  return (
-    <section className={`ind-depth-side ${tone}`}>
-      <h4>
-        {title}
-        <small>{count === 0 ? 'sin órdenes' : `${formatNum(volume)} ud. · ${formatNum(count)}`}</small>
-      </h4>
-      {orders.length === 0 ? (
-        <p>Sin órdenes.</p>
-      ) : (
-        <ol>
-          {orders.map((order, index) => {
-            running += order.volume
-            return (
-              <li key={`${order.price}-${index}`} title={`Acumulado ${formatNum(running)} ud.`}>
-                <span className="ind-depth-bar" style={{ width: `${max > 0 ? (order.volume / max) * 100 : 0}%` }} />
-                <span>{formatNum(order.volume)}</span>
-                <Isk value={order.price} />
-              </li>
-            )
-          })}
-        </ol>
-      )}
-    </section>
-  )
-}
-
 const MIX_LIMIT = 3
 
 function costMix(materials: JobRow[], field: 'full' | 'local'): Array<{ name: string; value: number; typeId: number | null }> {
@@ -220,58 +180,6 @@ type OrderBookTarget = {
   place: string
   station: boolean
   system?: { regionId: number; systemId: number }
-}
-
-function OrderList({
-  title,
-  place,
-  station,
-  depth,
-  loading,
-  error,
-  onClose
-}: {
-  title: string
-  place: string
-  station: boolean
-  depth: IndustryDepth | null
-  loading: boolean
-  error: boolean
-  onClose: () => void
-}) {
-  return (
-    <>
-      <header>
-        <h3>
-          {title} en {place}
-        </h3>
-        <button type="button" aria-label="Cerrar órdenes" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      {!window.os?.hubDepth && <p className="ind-depth-foot">Vuelve a abrir la aplicación para leer las órdenes.</p>}
-      {window.os?.hubDepth && loading && !depth && (
-        <p className="loading-note">
-          <Spinner /> Leyendo órdenes…
-        </p>
-      )}
-      {error && !depth && <p className="ind-depth-foot">No se pudieron leer las órdenes.</p>}
-      {depth && (
-        <>
-          <div className="ind-depth-grid">
-            <DepthSide title="Venta" tone="sell" orders={depth.sells} count={depth.sellCount} volume={depth.sellVolume} />
-            <DepthSide title="Compra" tone="buy" orders={depth.buys} count={depth.buyCount} volume={depth.buyVolume} />
-          </div>
-          <p className="ind-depth-foot">
-            {depth.sells[0] && depth.buys[0] ? `Horquilla ${formatNum(depth.sells[0].price - depth.buys[0].price, 2)} ISK. ` : ''}
-            {depth.sellCount > depth.sells.length || depth.buyCount > depth.buys.length ? 'Hasta cinco por lado. ' : ''}
-            {depth.truncated ? 'El libro está recortado. ' : ''}
-            {station ? 'Solo esta estación.' : 'Órdenes públicas y de estructuras de este sistema.'}
-          </p>
-        </>
-      )}
-    </>
-  )
 }
 
 function CostDetail({

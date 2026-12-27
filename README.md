@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.2.6**.
+La versión actual es la **0.3.0**.
 
-**[Descargar capsuleerOS 0.2.6](https://github.com/tutanra/capsuleerOS/releases/tag/v0.2.6)**
+**[Descargar capsuleerOS 0.3.0](https://github.com/tutanra/capsuleerOS/releases/tag/v0.3.0)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -19,7 +19,7 @@ En Windows, SmartScreen puede avisar la primera vez, porque el instalador no est
 
 ## La aplicación
 
-El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero, industry y planetary. Debajo están las utilidades, que sirven igual para cualquiera: el buscador de precios y la UniWiki. Ajustes queda al final, bajo Sistema.
+El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero, industry, planetary y killmails. Esos botones van en oro. Debajo, en cian, están las utilidades, que sirven igual para cualquiera: el buscador de precios, la valoración de objetos, la UniWiki y los ajustes.
 
 ### Resumen
 
@@ -80,11 +80,19 @@ Los números se proyectan desde la última vez que se abrió la colonia en el cl
 
 ![Cadena de una colonia en detalle](docs/images/planetary-detalle.png)
 
+### Killmails
+
+Combate del personaje conectado, de su corporación y de su alianza. **Normal** pone a la izquierda el listado de killmails, con filtro **Todos**, **Naves destruidas** y **Naves perdidas**, y a la derecha Top Characters, Top Corporations, Top Ships y Top Ship Used. Encima de Top Characters, N e ISK ordenan todos esos cuadros por número de kills o por ISK. Si el killboard es de personaje, no se muestra Top Characters; si es de corporación, no se muestra Top Corporations. En 30 días, este mes y este año, Top Characters lista a los miembros de la corporación o de la alianza con sus kills de ese periodo. En personaje, Top Corporations lista las corporaciones a las que perteneció, con los kills hechos en cada una durante ese periodo. Top Ships lista las naves destruidas. Top Ship Used lista la nave usada en cada kill: la del personaje, o la del golpe final de la corporación o de la alianza. Si hay más de diez filas, una línea Resto recoge el resto. En alianza, Top Corporations lista las corporaciones de las víctimas, o las del golpe final en naves perdidas, con los killmails del periodo. Si un killmail no trae la nave usada, ese kill entra en Nave desconocida. En personaje, Top Corporations, Top Ships y Top Ship Used suman los mismos kills. En corporación y alianza, Top Ships y Top Ship Used suman los kills de la entidad; Top Characters suma las participaciones de cada miembro, así que puede ser mayor. En Todos, Top Characters, Top Ships y Top Ship Used se cuentan con los killmails. En alianza, el periodo Todos de esos tops usa los últimos 24 meses. En Naves perdidas, ambos listan las naves que se perdieron. El listado de killmails aparece en cuanto llega. En alianza, Top Characters de 30 días, este mes y este año se rellena con las estadísticas de los miembros; Top Corporations, Top Ships y Top Ship Used se van completando mes a mes mientras se leen los killmails. **Estadísticas** muestra las columnas de naves, ISK y eficiencia, el gráfico de los últimos 12 meses y el de clases de nave, sin el listado. Un clic en un killmail lo abre en zKillboard. **Todos**, **30 días**, **Este mes** y **Este año** recortan cifras y listado. En Ajustes se elige la vista, el periodo y la entidad con los que se abre. Si el personaje no tiene alianza, esa columna lo dice. No hace falta un permiso extra de ESI: las cifras son públicas.
+
 ### Market
 
 Buscador de precios, aparte de las órdenes del personaje. Escribes un objeto y ves dónde se vende y dónde se compra: cantidad, precio, ubicación y caducidad. Puedes limitar la búsqueda a la región del personaje, a los hubs (The Forge, Domain, Sinq Laison, Heimatar, Metropolis y Essence) o a todo el k-space.
 
 ![Libro de órdenes de un objeto](docs/images/market.png)
+
+### Valoración
+
+Pegas la lista de un contrato o del inventario, o añades un objeto y su cantidad. capsuleerOS calcula compra y venta con el mercado de referencia de Ajustes y, si hay un personaje conectado, con el sistema donde está. Compra es la orden de compra más alta; venta, la de venta más baja. Cada mercado tiene un selector: todos, venta, compra o ninguno. Por defecto se ven los precios de venta, que es lo que costaría comprar esos materiales. Un clic en un objeto abre las mismas órdenes de compra y venta que en Industry. Los nombres pueden ir en inglés o en español. Lo que no se reconoce queda aparte.
 
 ### UniWiki
 
@@ -97,7 +105,8 @@ Atajos a la wiki de EVE University. Anomalías que salen en el escáner, sin son
 - **Actualización.** Busca una versión nueva en GitHub. La búsqueda automática solo ocurre en la aplicación instalada.
 - **Escala de la interfaz.** Cambia el tamaño del entorno. El control se queda fijo al arrastrarlo, para que la ventana no se mueva.
 - **Zona horaria.** Las fechas de la cola, el mercado y el monedero pueden verse en hora EVE o en la hora local. El reloj de la barra sigue en hora EVE.
-- **Mercado de referencia.** Estación con la que Industry compara el coste y el beneficio. Por defecto, Jita 4-4.
+- **Mercado de referencia.** Estación con la que Industry compara el coste y el beneficio, y con la que Valoración pone precio a una lista. Por defecto, Jita 4-4.
+- **Killboard.** Vista Normal o Estadísticas, periodo Todos, 30 días, Este mes o Este año, y entidad Personaje, Corporación o Alianza con las que se abre Killmails.
 
 ![Ajustes de actualización, escala y zona horaria](docs/images/ajustes.png)
 
@@ -164,7 +173,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.2.6`. La siguiente tiene que ser mayor, por ejemplo `v0.2.7` si es un arreglo o `v0.3.0` si es un cambio más amplio.
+La última publicada es `v0.3.0`. La siguiente tiene que ser mayor, por ejemplo `v0.3.1` si es un arreglo o `v0.4.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 
@@ -175,8 +184,8 @@ La última publicada es `v0.2.6`. La siguiente tiene que ser mayor, por ejemplo 
 2. Crea la etiqueta sobre ese commit y súbela. Sustituye el número por el que hayas elegido.
 
    ```bash
-   git tag v0.2.6
-   git push origin v0.2.6
+   git tag v0.3.0
+   git push origin v0.3.0
    ```
 
 Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en la release de esa etiqueta. El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.

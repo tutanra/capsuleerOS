@@ -6,7 +6,9 @@ export type ModuleId =
   | 'wallet'
   | 'industry'
   | 'planetary'
+  | 'kills'
   | 'prices'
+  | 'appraisal'
   | 'wiki'
   | 'settings'
 
@@ -23,16 +25,16 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   wallet: { title: 'Monedero', blurb: 'Saldo y diario' },
   industry: { title: 'Industry', blurb: 'Planos, materiales y beneficio' },
   planetary: { title: 'Planetary', blurb: 'Colonias y extractores' },
+  kills: { title: 'Killmails', blurb: 'Combate del personaje, la corporación y la alianza' },
   prices: { title: 'Market', blurb: 'Dónde está más barato un objeto' },
+  appraisal: { title: 'Valoración', blurb: 'Precio de una lista de objetos' },
   wiki: { title: 'UniWiki', blurb: 'Anomalías y exploración' },
   settings: { title: 'Ajustes', blurb: 'Preferencias de la interfaz' }
 }
 
-export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'industry', 'planetary']
+export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'industry', 'planetary', 'kills']
 
-export const UTILITIES: ModuleId[] = ['prices', 'wiki']
-
-export const SYSTEM: ModuleId[] = ['settings']
+export const UTILITIES: ModuleId[] = ['prices', 'appraisal', 'wiki', 'settings']
 
 export const MARKET_REGIONS = [
   { id: 10000002, name: 'The Forge' },
@@ -80,6 +82,8 @@ export type Character = {
   name: string
   corp: string
   alliance: string
+  corporationId?: number
+  allianceId?: number
   system: string
   regionId: number
   region: string
@@ -311,5 +315,131 @@ export type IndustryDepth = {
   buyCount: number
   sellVolume: number
   buyVolume: number
+  truncated: boolean
+}
+
+export type KillStatsPeriod = {
+  shipsDestroyed: number
+  shipsLost: number
+  iskDestroyed: number
+  iskLost: number
+}
+
+export type KillMonthPoint = {
+  key: string
+  label: string
+  shipsDestroyed: number
+  shipsLost: number
+  iskDestroyed: number
+  iskLost: number
+}
+
+export type KillGroupStat = {
+  groupId: number
+  name: string
+  shipsDestroyed: number
+  shipsLost: number
+}
+
+export type KillTopEntry = {
+  id: number
+  name: string
+  kills: number
+  isk: number
+}
+
+export type KillEntityStats = {
+  id: number
+  name: string
+  allTime: KillStatsPeriod
+  days30: KillStatsPeriod
+  month: KillStatsPeriod
+  year: KillStatsPeriod
+  months: KillMonthPoint[]
+  groups: KillGroupStat[]
+  topCharacters: KillTopEntry[]
+  topCorporations: KillTopEntry[]
+  topShips: KillTopEntry[]
+  topShipsUsed: KillTopEntry[]
+}
+
+export type KillmailBoard = {
+  character: KillEntityStats | null
+  corporation: KillEntityStats | null
+  alliance: KillEntityStats | null
+  monthLabel: string
+  yearLabel: string
+  notice: string | null
+}
+
+export type KillEntityKind = 'character' | 'corporation' | 'alliance'
+export type KillSide = 'all' | 'kills' | 'losses'
+export type KillViewMode = 'normal' | 'stats'
+export type KillPeriod = 'allTime' | 'days30' | 'month' | 'year'
+export type KillSpace = 'highsec' | 'lowsec' | 'nullsec' | 'w-space' | 'abyssal' | 'pochven'
+
+export type KillmailRow = {
+  id: number
+  time: string
+  shipTypeId: number
+  shipName: string
+  loss: boolean
+  victimId: number | null
+  victimName: string
+  victimCorpId: number | null
+  victimCorp: string
+  systemId: number
+  systemName: string
+  security: number | null
+  space: KillSpace | null
+  value: number
+  finalBlowId: number | null
+  finalBlowCorpId: number | null
+  finalBlowName: string
+  attackers: number
+  solo: boolean
+}
+
+export type KillmailFeed = {
+  rows: KillmailRow[]
+  notice: string | null
+  topCharacters: KillTopEntry[]
+  topCorporations: KillTopEntry[]
+  topShips: KillTopEntry[]
+  topShipsUsed: KillTopEntry[]
+}
+
+export type KillmailTops = {
+  topCharacters: KillTopEntry[]
+  topCorporations: KillTopEntry[]
+  topShips: KillTopEntry[]
+  topShipsUsed: KillTopEntry[]
+}
+
+export type AppraisalItem = {
+  typeId: number
+  name: string
+  qty: number
+}
+
+export type AppraisalResolved = {
+  items: AppraisalItem[]
+  unknown: string[]
+}
+
+export type AppraisalLine = AppraisalItem & {
+  volume: number
+  referenceSell: number | null
+  referenceBuy: number | null
+  localSell: number | null
+  localBuy: number | null
+}
+
+export type AppraisalQuote = {
+  referenceName: string
+  localName: string | null
+  localSystemId: number | null
+  localRegionId: number | null
+  lines: AppraisalLine[]
   truncated: boolean
 }

@@ -1,5 +1,24 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { CharacterProfile, IndustryCatalog, IndustryDepth, IndustryQuote, MarketBook, MarketDay, MarketTypeHit, PlanetColony } from '../renderer/src/types'
+import type {
+  AppraisalItem,
+  AppraisalQuote,
+  AppraisalResolved,
+  CharacterProfile,
+  IndustryCatalog,
+  IndustryDepth,
+  IndustryQuote,
+  KillEntityKind,
+  KillmailBoard,
+  KillmailFeed,
+  KillmailTops,
+  KillPeriod,
+  KillSide,
+  MarketBook,
+  MarketDay,
+  MarketTypeHit,
+  PlanetColony
+} from '../renderer/src/types'
+import type { ParsedAppraisalLine } from '../shared/appraisal'
 import type { UpdateState } from '../shared/update'
 
 const api = {
@@ -32,6 +51,29 @@ const api = {
       description: string
       requirements: Array<{ typeId: number; name: string; level: number }>
     }>,
+  loadKillmails: (characterId: number) => ipcRenderer.invoke('kills:board', characterId) as Promise<KillmailBoard>,
+  loadKillmailFeed: (
+    characterId: number,
+    kind: KillEntityKind,
+    side: KillSide,
+    period: KillPeriod
+  ) => ipcRenderer.invoke('kills:feed', characterId, kind, side, period) as Promise<KillmailFeed>,
+  loadKillmailTops: (
+    characterId: number,
+    kind: KillEntityKind,
+    side: KillSide,
+    period: KillPeriod,
+    token: number
+  ) => ipcRenderer.invoke('kills:tops', characterId, kind, side, period, token) as Promise<KillmailTops>,
+  onKillmailTops: (listener: (tops: KillmailTops & { token: number }) => void) => {
+    const channel = (_event: IpcRendererEvent, tops: KillmailTops & { token: number }) => listener(tops)
+    ipcRenderer.on('kills:tops-progress', channel)
+    return () => ipcRenderer.removeListener('kills:tops-progress', channel)
+  },
+  openZkillKill: (killId: number) => ipcRenderer.invoke('kills:open', killId) as Promise<void>,
+  resolveAppraisal: (lines: ParsedAppraisalLine[]) => ipcRenderer.invoke('appraisal:resolve', lines) as Promise<AppraisalResolved>,
+  quoteAppraisal: (characterId: number, hubId: string, items: AppraisalItem[]) =>
+    ipcRenderer.invoke('appraisal:quote', characterId, hubId, items) as Promise<AppraisalQuote>,
   appVersion: () => ipcRenderer.invoke('update:version') as Promise<string>,
   updateState: () => ipcRenderer.invoke('update:state') as Promise<UpdateState>,
   checkUpdate: () => ipcRenderer.invoke('update:check') as Promise<void>,

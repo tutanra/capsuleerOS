@@ -11,13 +11,13 @@ export function formatIsk(value: number): string {
   return formatNum(value, 2)
 }
 
-/** Cifra corta para ritmos: 122 mil, 2,92 M. */
-export function formatCompactIsk(value: number): string {
+/** Cifra corta para ritmos: 122 mil, 2,92 M, 6,25 B. En la lista de kills, miles usan "m". */
+export function formatCompactIsk(value: number, thousandsLabel: 'mil' | 'm' = 'mil'): string {
   const abs = Math.abs(value)
   const sign = value < 0 ? '−' : ''
-  if (abs >= 1_000_000_000) return `${sign}${formatNum(abs / 1_000_000_000, 2)} mil M`
+  if (abs >= 1_000_000_000) return `${sign}${formatNum(abs / 1_000_000_000, 2)} B`
   if (abs >= 1_000_000) return `${sign}${formatNum(abs / 1_000_000, abs >= 10_000_000 ? 1 : 2)} M`
-  if (abs >= 1_000) return `${sign}${formatNum(abs / 1_000, abs >= 100_000 ? 0 : 1)} mil`
+  if (abs >= 1_000) return `${sign}${formatNum(abs / 1_000, abs >= 100_000 ? 0 : 1)} ${thousandsLabel}`
   return `${sign}${formatNum(abs, 0)}`
 }
 
@@ -134,6 +134,14 @@ export function formatDotDate(value: string | number | Date): string {
   if (!date) return '—'
   const parts = dateParts(date)
   return `${pad2(parts.day)}.${pad2(parts.month)}.${pad2(parts.year)}`
+}
+
+/** Hora compacta: 14:30 (EVE/UTC o local según ajustes) */
+export function formatDotTime(value: string | number | Date): string {
+  const date = parseDateValue(value)
+  if (!date) return '—'
+  const parts = dateParts(date)
+  return `${pad2(parts.hour)}:${pad2(parts.minute)}`
 }
 
 /** Fecha y hora: 13.02.27 14:30 */

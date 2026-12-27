@@ -4,7 +4,7 @@ import { formatNum } from '../lib/format'
 import type { MarketDay } from '../types'
 
 function compact(value: number): string {
-  if (value >= 1_000_000_000) return `${formatNum(value / 1_000_000_000, 2)} mil M`
+  if (value >= 1_000_000_000) return `${formatNum(value / 1_000_000_000, 2)} B`
   if (value >= 1_000_000) return `${formatNum(value / 1_000_000, 2)} M`
   if (value >= 10_000) return `${formatNum(value / 1_000, 1)} mil`
   return formatNum(value, value < 100 ? 2 : 0)

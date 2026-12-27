@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { setClockMode, type ClockMode } from '../lib/format'
 import { DEFAULT_TRADE_HUB, tradeHub, type StructureBonus, type TradeHubId } from '../../../shared/industry'
+import type { KillEntityKind, KillPeriod, KillViewMode } from '../types'
 
 const SCALE_KEY = 'capsuleeros.uiScale'
 const SCALE_BASE_KEY = 'capsuleeros.uiScaleBase'
@@ -8,6 +9,12 @@ const CLOCK_KEY = 'capsuleeros.clockMode'
 const HUB_KEY = 'capsuleeros.referenceHub'
 const STRUCTURES_KEY = 'capsuleeros.structureBonuses'
 const RIG_CHOICE_KEY = 'capsuleeros.structureRigChoice'
+const KILL_VIEW_KEY = 'capsuleeros.killboardView'
+const KILL_PERIOD_KEY = 'capsuleeros.killboardPeriod'
+const KILL_ENTITY_KEY = 'capsuleeros.killboardEntity'
+export const KILL_VIEW_DEFAULT: KillViewMode = 'normal'
+export const KILL_PERIOD_DEFAULT: KillPeriod = 'allTime'
+export const KILL_ENTITY_DEFAULT: KillEntityKind = 'character'
 export const UI_SCALE_MIN = 0.75
 export const UI_SCALE_MAX = 1.5
 export const UI_SCALE_STEP = 0.05
@@ -29,6 +36,12 @@ type SettingsContextValue = {
   setStructureGuide: (guide: { system: string; name: string } | null) => void
   rigChoices: Record<string, string>
   setRigChoice: (key: string, id: string) => void
+  killboardView: KillViewMode
+  setKillboardView: (view: KillViewMode) => void
+  killboardPeriod: KillPeriod
+  setKillboardPeriod: (period: KillPeriod) => void
+  killboardEntity: KillEntityKind
+  setKillboardEntity: (kind: KillEntityKind) => void
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null)
@@ -108,6 +121,33 @@ function readRigChoices(): Record<string, string> {
   }
 }
 
+function readStoredKillView(): KillViewMode {
+  try {
+    const raw = localStorage.getItem(KILL_VIEW_KEY)
+    return raw === 'stats' || raw === 'normal' ? raw : KILL_VIEW_DEFAULT
+  } catch {
+    return KILL_VIEW_DEFAULT
+  }
+}
+
+function readStoredKillPeriod(): KillPeriod {
+  try {
+    const raw = localStorage.getItem(KILL_PERIOD_KEY)
+    return raw === 'month' || raw === 'allTime' || raw === 'days30' || raw === 'year' ? raw : KILL_PERIOD_DEFAULT
+  } catch {
+    return KILL_PERIOD_DEFAULT
+  }
+}
+
+function readStoredKillEntity(): KillEntityKind {
+  try {
+    const raw = localStorage.getItem(KILL_ENTITY_KEY)
+    return raw === 'corporation' || raw === 'alliance' || raw === 'character' ? raw : KILL_ENTITY_DEFAULT
+  } catch {
+    return KILL_ENTITY_DEFAULT
+  }
+}
+
 function readStoredClockMode(): ClockMode {
   try {
     const raw = localStorage.getItem(CLOCK_KEY)
@@ -129,6 +169,9 @@ const initialClock = typeof document === 'undefined' ? CLOCK_MODE_DEFAULT : read
 const initialHub = typeof document === 'undefined' ? DEFAULT_TRADE_HUB : readStoredHub()
 const initialStructures = typeof document === 'undefined' ? [] : readStructureBonuses()
 const initialRigChoices = typeof document === 'undefined' ? {} : readRigChoices()
+const initialKillView = typeof document === 'undefined' ? KILL_VIEW_DEFAULT : readStoredKillView()
+const initialKillPeriod = typeof document === 'undefined' ? KILL_PERIOD_DEFAULT : readStoredKillPeriod()
+const initialKillEntity = typeof document === 'undefined' ? KILL_ENTITY_DEFAULT : readStoredKillEntity()
 if (typeof document !== 'undefined') {
   applyScale(initialScale)
   setClockMode(initialClock)
@@ -141,6 +184,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [structureBonuses, setStructureBonusesState] = useState<StructureBonus[]>(initialStructures)
   const [structureGuide, setStructureGuide] = useState<{ system: string; name: string } | null>(null)
   const [rigChoices, setRigChoices] = useState<Record<string, string>>(initialRigChoices)
+  const [killboardView, setKillboardViewState] = useState<KillViewMode>(initialKillView)
+  const [killboardPeriod, setKillboardPeriodState] = useState<KillPeriod>(initialKillPeriod)
+  const [killboardEntity, setKillboardEntityState] = useState<KillEntityKind>(initialKillEntity)
 
   useEffect(() => {
     applyScale(uiScale)
@@ -202,6 +248,33 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     })
   }
 
+  const setKillboardView = (view: KillViewMode) => {
+    setKillboardViewState(view)
+    try {
+      localStorage.setItem(KILL_VIEW_KEY, view)
+    } catch {
+      // ignore
+    }
+  }
+
+  const setKillboardPeriod = (period: KillPeriod) => {
+    setKillboardPeriodState(period)
+    try {
+      localStorage.setItem(KILL_PERIOD_KEY, period)
+    } catch {
+      // ignore
+    }
+  }
+
+  const setKillboardEntity = (kind: KillEntityKind) => {
+    setKillboardEntityState(kind)
+    try {
+      localStorage.setItem(KILL_ENTITY_KEY, kind)
+    } catch {
+      // ignore
+    }
+  }
+
   const value = useMemo(
     () => ({
       uiScale,
@@ -215,9 +288,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       structureGuide,
       setStructureGuide,
       rigChoices,
-      setRigChoice
+      setRigChoice,
+      killboardView,
+      setKillboardView,
+      killboardPeriod,
+      setKillboardPeriod,
+      killboardEntity,
+      setKillboardEntity
     }),
-    [uiScale, clockMode, referenceHub, structureBonuses, structureGuide, rigChoices]
+    [uiScale, clockMode, referenceHub, structureBonuses, structureGuide, rigChoices, killboardView, killboardPeriod, killboardEntity]
   )
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>

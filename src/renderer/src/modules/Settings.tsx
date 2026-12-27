@@ -211,11 +211,28 @@ function StructureBonuses() {
 }
 
 export function Settings() {
-  const { uiScale, setUiScale, clockMode, setClockModePref, referenceHub, setReferenceHub } = useSettings()
+  const {
+    uiScale,
+    setUiScale,
+    clockMode,
+    setClockModePref,
+    referenceHub,
+    setReferenceHub,
+    killboardView,
+    setKillboardView,
+    killboardPeriod,
+    setKillboardPeriod,
+    killboardEntity,
+    setKillboardEntity
+  } = useSettings()
   const update = useUpdate()
   const percent = Math.round(uiScale * 100)
   const busy = update.state.phase === 'checking' || update.state.phase === 'downloading' || update.state.phase === 'available'
   const canCheck = update.state.phase !== 'unsupported' && update.state.phase !== 'ready' && !busy
+
+  useEffect(() => {
+    if (killboardEntity !== 'character' && killboardPeriod === 'allTime') setKillboardPeriod('days30')
+  }, [killboardEntity, killboardPeriod, setKillboardPeriod])
 
   return (
     <div className="stack settings-pane">
@@ -305,6 +322,54 @@ export function Settings() {
         </label>
 
         <StructureBonuses />
+
+        <div className="settings-row">
+          <span className="settings-copy">
+            <strong>Killboard</strong>
+            <small>Vista, periodo y entidad con los que se abre Killmails. Normal muestra el listado; Estadísticas, los gráficos.</small>
+          </span>
+          <span className="settings-control kill-defaults">
+            <span className="settings-toggle kill-period" role="group" aria-label="Vista por defecto del killboard">
+              <button type="button" className={killboardView === 'normal' ? 'active' : ''} aria-pressed={killboardView === 'normal'} onClick={() => setKillboardView('normal')}>
+                Normal
+              </button>
+              <button type="button" className={killboardView === 'stats' ? 'active' : ''} aria-pressed={killboardView === 'stats'} onClick={() => setKillboardView('stats')}>
+                Estadísticas
+              </button>
+            </span>
+            <span className="settings-toggle kill-period" role="group" aria-label="Periodo por defecto del killboard">
+              <button
+                type="button"
+                className={killboardPeriod === 'allTime' ? 'active' : ''}
+                aria-pressed={killboardPeriod === 'allTime'}
+                disabled={killboardEntity !== 'character'}
+                onClick={() => setKillboardPeriod('allTime')}
+              >
+                Todos
+              </button>
+              <button type="button" className={killboardPeriod === 'days30' ? 'active' : ''} aria-pressed={killboardPeriod === 'days30'} onClick={() => setKillboardPeriod('days30')}>
+                30 días
+              </button>
+              <button type="button" className={killboardPeriod === 'month' ? 'active' : ''} aria-pressed={killboardPeriod === 'month'} onClick={() => setKillboardPeriod('month')}>
+                Este mes
+              </button>
+              <button type="button" className={killboardPeriod === 'year' ? 'active' : ''} aria-pressed={killboardPeriod === 'year'} onClick={() => setKillboardPeriod('year')}>
+                Este año
+              </button>
+            </span>
+            <span className="settings-toggle kill-period" role="group" aria-label="Entidad por defecto del killboard">
+              <button type="button" className={killboardEntity === 'character' ? 'active' : ''} aria-pressed={killboardEntity === 'character'} onClick={() => setKillboardEntity('character')}>
+                Personaje
+              </button>
+              <button type="button" className={killboardEntity === 'corporation' ? 'active' : ''} aria-pressed={killboardEntity === 'corporation'} onClick={() => setKillboardEntity('corporation')}>
+                Corporación
+              </button>
+              <button type="button" className={killboardEntity === 'alliance' ? 'active' : ''} aria-pressed={killboardEntity === 'alliance'} onClick={() => setKillboardEntity('alliance')}>
+                Alianza
+              </button>
+            </span>
+          </span>
+        </div>
 
         <div className="settings-row">
           <span className="settings-copy">

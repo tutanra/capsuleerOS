@@ -164,6 +164,27 @@ export function ModuleIcon({ id }: IconProps) {
     )
   }
 
+  if (id === 'kills') {
+    return (
+      <svg {...common}>
+        <path d="M12 3.4c-3.7 0-6.6 2.7-6.6 6.2 0 2.3 1.2 4.2 3.1 5.3v2.3h7v-2.3c1.9-1.1 3.1-3 3.1-5.3 0-3.5-2.9-6.2-6.6-6.2z" />
+        <circle cx="9.4" cy="9.4" r="1.35" fill="#07090d" />
+        <circle cx="14.6" cy="9.4" r="1.35" fill="#07090d" />
+        <path d="M10.2 13.3h3.6v1.5h-3.6z" fill="#07090d" />
+        <path d="M8.4 18.4h7.2v2.2H8.4z" />
+      </svg>
+    )
+  }
+
+  if (id === 'appraisal') {
+    return (
+      <svg {...common}>
+        <path d="M7.2 3.6h9.6l2.6 2.6V20.4H4.6V6.2L7.2 3.6zm1.1 1.8L6.4 7.3h11.2l-1.9-1.9H8.3z" />
+        <path d="M8 10.2h8v1.5H8zm0 3.2h8v1.5H8zm0 3.2h5.4v1.5H8z" fill="#07090d" />
+      </svg>
+    )
+  }
+
   if (id === 'settings') {
     return (
       <svg {...common} fillRule="evenodd">
