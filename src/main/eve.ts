@@ -7,6 +7,7 @@ import type {
   CharacterProfile,
   JournalRow,
   MarketBook,
+  LocationSellBook,
   PlanetColony,
   PlanetSite,
   MarketBookOrder,
@@ -414,6 +415,7 @@ async function describeOrders(rows: EsiOrder[], token: string): Promise<Characte
       row.location_id >= 1_000_000_000
         ? (structures.get(row.location_id) ?? 'Estructura')
         : (names.get(row.location_id) ?? 'Estación'),
+    locationId: row.location_id,
     range: orderRange(row.range),
     issued: row.issued,
     expires: orderExpiry(row.issued, row.duration),
@@ -1446,6 +1448,7 @@ const PLEX_TYPE_ID = 44992
 const PLEX_REGION_ID = 19000001
 
 type RawMarketOrder = {
+  order_id: number
   price: number
   volume_remain: number
   location_id: number
@@ -1508,6 +1511,30 @@ async function regionOrders(regionId: number, typeId: number): Promise<RegionOrd
   })().finally(() => regionOrderInflight.delete(key))
   regionOrderInflight.set(key, task)
   return task
+}
+
+function utcDay(offset: number): string {
+  const date = new Date()
+  date.setUTCHours(0, 0, 0, 0)
+  date.setUTCDate(date.getUTCDate() - offset)
+  return date.toISOString().slice(0, 10)
+}
+
+/** Media diaria de volumen en los últimos `window` días cerrados (ESI no incluye el día en curso). */
+function dailyPace(days: MarketDay[], window: number): number | null {
+  if (days.length === 0) return null
+  const byDate = new Map(days.map((day) => [day.date, day.volume]))
+  let total = 0
+  for (let i = 1; i <= window; i += 1) total += byDate.get(utcDay(i)) ?? 0
+  return total / window
+}
+
+function paceDays(days: MarketDay[], window: number): number[] {
+  if (days.length === 0) return []
+  const byDate = new Map(days.map((day) => [day.date, day.volume]))
+  const volumes: number[] = []
+  for (let i = window; i >= 1; i -= 1) volumes.push(byDate.get(utcDay(i)) ?? 0)
+  return volumes
 }
 
 async function regionHistory(regionId: number, typeId: number): Promise<MarketDay[]> {
@@ -1618,8 +1645,15 @@ async function characterStructureIds(characterId: number, token: string): Promis
   return list
 }
 
-type StructureBook = { until: number; orders: Array<RawMarketOrder & { type_id: number }>; truncated: boolean; denied: boolean }
+type StructureBook = {
+  until: number
+  orders: Array<RawMarketOrder & { type_id: number }>
+  truncated: boolean
+  denied: boolean
+  failed: boolean
+}
 
+const STRUCTURE_BOOK_PAGES = 100
 const structureBookCache = new Map<number, StructureBook>()
 const structureBookInflight = new Map<number, Promise<StructureBook>>()
 
@@ -1637,11 +1671,15 @@ async function structureBook(structureId: number, systemId: number, token: strin
           'User-Agent': 'capsuleerOS/0.1'
         }
       })
-      if (response.status === 401) return { denied: true, rows: [], pages: 1, expires: null as string | null }
-      if (!response.ok) return { denied: false, rows: [], pages: 1, expires: null as string | null }
+      if (response.status === 401 || response.status === 403) {
+        return { ok: false, denied: true, rows: [], pages: 1, expires: null as string | null }
+      }
+      if (!response.ok) return { ok: false, denied: false, rows: [], pages: 1, expires: null as string | null }
       return {
+        ok: true,
         denied: false,
         rows: (await response.json()) as {
+          order_id: number
           type_id: number
           price: number
           volume_remain: number
@@ -1656,17 +1694,37 @@ async function structureBook(structureId: number, systemId: number, token: strin
       }
     }
     const first = await loadPage(1)
-    if (first.denied) return { until: Date.now() + 20_000, orders: [], truncated: false, denied: true }
-    const pageCount = Math.min(first.pages, 20)
+    if (first.denied) return { until: Date.now() + 20_000, orders: [], truncated: false, denied: true, failed: false }
+    if (!first.ok) return { until: Date.now() + 15_000, orders: [], truncated: false, denied: false, failed: true }
+    const pageCount = Math.min(first.pages, STRUCTURE_BOOK_PAGES)
     const rest =
       pageCount > 1
         ? await mapPool(
             Array.from({ length: pageCount - 1 }, (_, index) => index + 2),
             6,
-            (page) => loadPage(page).catch(() => ({ denied: false, rows: [], pages: 1, expires: null as string | null }))
+            (page) =>
+              loadPage(page).catch(() => ({
+                ok: false,
+                denied: false,
+                rows: [] as {
+                  order_id: number
+                  type_id: number
+                  price: number
+                  volume_remain: number
+                  location_id: number
+                  range: string
+                  issued: string
+                  duration: number
+                  is_buy_order?: boolean
+                }[],
+                pages: 1,
+                expires: null as string | null
+              }))
           )
         : []
+    const failed = rest.some((page) => !page.ok)
     const orders = [first, ...rest].flatMap((page) => page.rows).map((row) => ({
+      order_id: row.order_id,
       type_id: row.type_id,
       price: row.price,
       volume_remain: row.volume_remain,
@@ -1677,7 +1735,13 @@ async function structureBook(structureId: number, systemId: number, token: strin
       duration: row.duration,
       is_buy_order: row.is_buy_order
     }))
-    return { until: cacheUntil(first.expires, 3 * 60_000), orders, truncated: first.pages > 20, denied: false }
+    return {
+      until: failed ? Date.now() + 15_000 : cacheUntil(first.expires, 3 * 60_000),
+      orders,
+      truncated: first.pages > STRUCTURE_BOOK_PAGES || failed,
+      denied: false,
+      failed
+    }
   })().then((book) => {
     structureBookCache.set(structureId, book)
     return book
@@ -1707,7 +1771,8 @@ async function accessibleStructureOrders(
       until: 0,
       orders: [] as StructureBook['orders'],
       truncated: false,
-      denied: false
+      denied: false,
+      failed: true
     }))
   )
   return {
@@ -1841,6 +1906,106 @@ export async function itemMarket(characterId: number, regionId: number, typeId: 
     buyCount: buys.length,
     truncated,
     structureNotice
+  }
+}
+
+function sellRank(a: RawMarketOrder, b: RawMarketOrder): number {
+  return a.price - b.price || a.issued.localeCompare(b.issued) || a.order_id - b.order_id
+}
+
+export async function locationSellBook(characterId: number, orderId: string): Promise<LocationSellBook> {
+  const wanted = Number(orderId)
+  if (!Number.isInteger(characterId) || characterId <= 0 || !Number.isInteger(wanted) || wanted <= 0) {
+    throw new Error('Esa orden no es válida.')
+  }
+  const token = await accessToken(characterId)
+  const orders = await characterOrders(characterId, token)
+  if (!orders) throw new Error('No se pudieron leer las órdenes del personaje.')
+  const own = orders.find((row) => row.order_id === wanted)
+  if (!own) throw new Error('Esa orden ya no está abierta.')
+  if (own.is_buy_order) throw new Error('Solo se pueden ver las ventas.')
+
+  const names = await namesOf([own.type_id])
+  const itemName = names.get(own.type_id) ?? `Tipo ${own.type_id}`
+  const structure = own.location_id >= 1_000_000_000
+  let location = structure ? 'Estructura' : 'Estación'
+  let rows: RawMarketOrder[] = []
+  let truncated = false
+  let notice = ''
+  let regionId = 0
+
+  if (own.type_id === PLEX_TYPE_ID) {
+    const book = await regionOrders(PLEX_REGION_ID, own.type_id)
+    rows = book.rows
+    truncated = book.truncated
+    location = 'Mercado global de PLEX'
+    regionId = PLEX_REGION_ID
+  } else if (structure) {
+    const info = await describeStructure(own.location_id, token)
+    if (info?.name) location = info.name
+    regionId = info?.regionId ?? 0
+    const book = await structureBook(own.location_id, info?.systemId ?? 0, token)
+    if (book.denied) {
+      notice = 'Para ver el mercado de esta citadela, actualiza los permisos del personaje.'
+    } else if (book.failed && book.orders.length === 0) {
+      notice = 'No se pudo leer el mercado de esta citadela.'
+    }
+    rows = book.orders.filter((row) => row.type_id === own.type_id)
+    truncated = book.truncated
+  } else {
+    const place = await rawPlace({ kind: 'station', id: own.location_id }, token)
+    if (!place) throw new Error('No se pudo localizar la estación de la orden.')
+    location = place.placeName
+    regionId = place.regionId
+    const book = await regionOrders(place.regionId, own.type_id)
+    rows = book.rows.filter((row) => row.location_id === own.location_id)
+    truncated = book.truncated
+  }
+
+  const sells = rows
+    .filter((row) => row.is_buy_order !== true && row.volume_remain > 0)
+    .sort(sellRank)
+  const listed = sells.some((row) => row.order_id === own.order_id)
+  if (!listed && !notice) {
+    sells.push({
+      order_id: own.order_id,
+      price: own.price,
+      volume_remain: own.volume_remain,
+      location_id: own.location_id,
+      system_id: 0,
+      range: own.range,
+      issued: own.issued,
+      duration: own.duration,
+      is_buy_order: false
+    })
+    sells.sort(sellRank)
+    notice = 'Tu orden no aparece todavía en el libro público; la posición usa tu precio actual.'
+  }
+
+  const index = sells.findIndex((row) => row.order_id === own.order_id)
+  const position = index >= 0 ? index + 1 : null
+  const volumeAhead = index > 0 ? sells.slice(0, index).reduce((sum, row) => sum + row.volume_remain, 0) : 0
+  const history = regionId > 0 ? await regionHistory(regionId, own.type_id) : []
+  return {
+    itemName,
+    location,
+    sells: sells.map((row) => ({
+      orderId: String(row.order_id),
+      price: row.price,
+      volume: row.volume_remain,
+      expires: orderExpiry(row.issued, row.duration),
+      own: row.order_id === own.order_id
+    })),
+    sellCount: sells.length,
+    position,
+    volumeAhead,
+    ownPrice: own.price,
+    ownVolume: own.volume_remain,
+    truncated,
+    notice,
+    recentPace: dailyPace(history, 3),
+    avg30Pace: dailyPace(history, 30),
+    paceDays: paceDays(history, 30)
   }
 }
 
@@ -2010,7 +2175,8 @@ async function structureOrdersInSystem(
       until: 0,
       orders: [] as StructureBook['orders'],
       truncated: false,
-      denied: false
+      denied: false,
+      failed: true
     }))
   )
   return { orders: books.flatMap((book) => book.orders), truncated: books.some((book) => book.truncated) }

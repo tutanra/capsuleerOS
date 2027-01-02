@@ -22,7 +22,7 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   skills: { title: 'Habilidades', blurb: 'Niveles, SP y cola de entrenamiento' },
   inventory: { title: 'Inventario', blurb: 'Activos por ubicación' },
   market: { title: 'Mercado', blurb: 'Órdenes de compra y venta' },
-  wallet: { title: 'Monedero', blurb: 'Saldo y diario' },
+  wallet: { title: 'Monedero', blurb: 'Saldo, diario y órdenes' },
   industry: { title: 'Industry', blurb: 'Planos, materiales y beneficio' },
   planetary: { title: 'Planetary', blurb: 'Colonias y extractores' },
   kills: { title: 'Killmails', blurb: 'Combate del personaje, la corporación y la alianza' },
@@ -32,7 +32,7 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   settings: { title: 'Ajustes', blurb: 'Preferencias de la interfaz' }
 }
 
-export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'market', 'wallet', 'industry', 'planetary', 'kills']
+export const NEOCOM: ModuleId[] = ['overview', 'skills', 'inventory', 'wallet', 'industry', 'planetary', 'kills']
 
 export const UTILITIES: ModuleId[] = ['prices', 'appraisal', 'wiki', 'settings']
 
@@ -76,6 +76,34 @@ export type MarketBook = {
   buyCount: number
   truncated: boolean
   structureNotice: string
+}
+
+export type LocationSellOrder = {
+  orderId: string
+  price: number
+  volume: number
+  expires: string
+  own: boolean
+}
+
+export type LocationSellBook = {
+  itemName: string
+  location: string
+  sells: LocationSellOrder[]
+  sellCount: number
+  /** Puesto de la orden, empezando en 1. Null si no se pudo situar. */
+  position: number | null
+  volumeAhead: number
+  ownPrice: number
+  ownVolume: number
+  truncated: boolean
+  notice: string
+  /** Media diaria de unidades vendidas en la región, últimos 3 días. Null si no hay historial. */
+  recentPace: number | null
+  /** Media diaria de unidades vendidas en la región, últimos 30 días. Null si no hay historial. */
+  avg30Pace: number | null
+  /** Volumen diario de los últimos 30 días cerrados, del más antiguo al más reciente. */
+  paceDays: number[]
 }
 
 export type Character = {
@@ -136,6 +164,7 @@ export type CharacterOrder = {
   remain: number
   total: number
   location: string
+  locationId?: number
   range: string
   issued: string
   expires: string

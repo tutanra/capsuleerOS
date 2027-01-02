@@ -6,9 +6,9 @@ La interfaz está en español. Los datos se leen en vivo y el acceso es solo de 
 
 ## Probarlo
 
-La versión actual es la **0.3.0**.
+La versión actual es la **0.4.0**.
 
-**[Descargar capsuleerOS 0.3.0](https://github.com/tutanra/capsuleerOS/releases/tag/v0.3.0)**
+**[Descargar capsuleerOS 0.4.0](https://github.com/tutanra/capsuleerOS/releases/tag/v0.4.0)**
 
 - **Windows:** instalador.
 - **Linux:** AppImage.
@@ -19,7 +19,7 @@ En Windows, SmartScreen puede avisar la primera vez, porque el instalador no est
 
 ## La aplicación
 
-El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, mercado, monedero, industry, planetary y killmails. Esos botones van en oro. Debajo, en cian, están las utilidades, que sirven igual para cualquiera: el buscador de precios, la valoración de objetos, la UniWiki y los ajustes.
+El menú de la izquierda sigue al personaje: resumen, habilidades, inventario, monedero, industry, planetary y killmails. Esos botones van en oro. Debajo, en cian, están las utilidades, que sirven igual para cualquiera: el buscador de precios, la valoración de objetos, la UniWiki y los ajustes.
 
 ### Resumen
 
@@ -39,17 +39,13 @@ Los activos agrupados por estación o estructura. Cada ubicación se abre y ense
 
 ![Inventario por ubicación, con naves y valor estimado](docs/images/inventario.png)
 
-### Mercado
-
-Las órdenes de compra y venta del propio personaje: precio, lo que queda por cumplir, ubicación, alcance, caducidad y valor. Hay un filtro por nombre. Si el personaje no tiene órdenes, el apartado lo dice.
-
-![Órdenes de venta del personaje](docs/images/mercado.png)
-
 ### Monedero
 
-El saldo y el diario de movimientos: fecha, referencia, la otra parte del apunte, el importe y el saldo que quedó después.
+El saldo y el diario de movimientos: fecha, referencia, la otra parte del apunte, el importe y el saldo que quedó después. En la misma ventana, la pestaña **Mercado** muestra las órdenes de compra y venta del personaje: precio, lo que queda por cumplir, ubicación, alcance, caducidad y valor. Hay un filtro por nombre. La caducidad se ve en días que faltan; un clic pasa a la fecha. Un clic en una venta abre el libro de esa estación o citadela, con el puesto de tu orden y el ritmo de ventas de la región.
 
 ![Saldo y diario del monedero](docs/images/monedero.png)
+
+![Órdenes de venta del personaje](docs/images/mercado.png)
 
 ### Industry
 
@@ -107,6 +103,8 @@ Atajos a la wiki de EVE University. Anomalías que salen en el escáner, sin son
 - **Zona horaria.** Las fechas de la cola, el mercado y el monedero pueden verse en hora EVE o en la hora local. El reloj de la barra sigue en hora EVE.
 - **Mercado de referencia.** Estación con la que Industry compara el coste y el beneficio, y con la que Valoración pone precio a una lista. Por defecto, Jita 4-4.
 - **Killboard.** Vista Normal o Estadísticas, periodo Todos, 30 días, Este mes o Este año, y entidad Personaje, Corporación o Alianza con las que se abre Killmails.
+- **Estructuras de fabricación.** Resumen de las estaciones y citadelas con bono de materiales. **Editar** abre una ventana para añadir, copiar o quitar cada sitio.
+- **Información para IA.** Copia al portapapeles un texto con habilidades, inventario, monedero o planetary de los personajes elegidos.
 
 ![Ajustes de actualización, escala y zona horaria](docs/images/ajustes.png)
 
@@ -173,7 +171,7 @@ En la aplicación, pulsa **Añadir personaje** y conecta la cuenta de EVE. El na
 
 Nada se publica solo. Un push a `main` no crea instaladores. La versión sale cuando se crea una etiqueta `vX.Y.Z` y se sube. El número de `package.json` no decide la release: lo decide la etiqueta.
 
-La última publicada es `v0.3.0`. La siguiente tiene que ser mayor, por ejemplo `v0.3.1` si es un arreglo o `v0.4.0` si es un cambio más amplio.
+La última publicada es `v0.4.0`. La siguiente tiene que ser mayor, por ejemplo `v0.4.1` si es un arreglo o `v0.5.0` si es un cambio más amplio.
 
 1. Deja el código que quieres publicar ya commiteado y subido a `main`.
 
@@ -184,8 +182,8 @@ La última publicada es `v0.3.0`. La siguiente tiene que ser mayor, por ejemplo 
 2. Crea la etiqueta sobre ese commit y súbela. Sustituye el número por el que hayas elegido.
 
    ```bash
-   git tag v0.3.0
-   git push origin v0.3.0
+   git tag v0.4.0
+   git push origin v0.4.0
    ```
 
 Eso es todo lo que hay que hacer a mano. GitHub Actions, en [`.github/workflows/release.yml`](.github/workflows/release.yml), compila en Windows y en Linux, genera el instalador NSIS y el AppImage, y los deja en la release de esa etiqueta. El progreso se ve en https://github.com/tutanra/capsuleerOS/actions. Cuando el flujo termina en verde, la release está visible y marcada como última.

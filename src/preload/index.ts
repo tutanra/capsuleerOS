@@ -13,6 +13,7 @@ import type {
   KillmailTops,
   KillPeriod,
   KillSide,
+  LocationSellBook,
   MarketBook,
   MarketDay,
   MarketTypeHit,
@@ -37,6 +38,8 @@ const api = {
     ipcRenderer.invoke('market:region', characterId) as Promise<MarketTypeHit | null>,
   itemMarket: (characterId: number, regionId: number, typeId: number) =>
     ipcRenderer.invoke('market:orders', characterId, regionId, typeId) as Promise<MarketBook>,
+  locationSellBook: (characterId: number, orderId: string) =>
+    ipcRenderer.invoke('market:location-sells', characterId, orderId) as Promise<LocationSellBook>,
   itemHistory: (regionId: number, typeId: number) =>
     ipcRenderer.invoke('market:history', regionId, typeId) as Promise<MarketDay[]>,
   loadColonies: (characterId: number) =>

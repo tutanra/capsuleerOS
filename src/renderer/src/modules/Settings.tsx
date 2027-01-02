@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { STRUCTURE_MATERIAL_PRESETS, TRADE_HUBS, type StructureBonus } from '../../../shared/industry'
+import { buildAiExport, loadExportColonies, type AiExportColonyState } from '../lib/aiExport'
 import { formatNum } from '../lib/format'
+import { useCharacter } from '../state/character'
 import {
   UI_SCALE_DEFAULT,
   UI_SCALE_MAX,
@@ -49,6 +51,7 @@ function structureKey(system: string, name: string): string {
 
 function StructureBonuses() {
   const { structureBonuses, setStructureBonuses, structureGuide, setStructureGuide } = useSettings()
+  const [open, setOpen] = useState(false)
   const [system, setSystem] = useState('')
   const [name, setName] = useState('')
   const [preset, setPreset] = useState<string>('null-t2')
@@ -56,6 +59,13 @@ function StructureBonuses() {
   const [guided, setGuided] = useState<string | null>(null)
   const chosen = STRUCTURE_MATERIAL_PRESETS.find((row) => row.id === preset)
   const material = preset === 'custom' ? parsePercent(custom) : (chosen?.material ?? null)
+  const summary =
+    structureBonuses.length === 0 ? 'Ninguna' : structureBonuses.length === 1 ? '1 estructura' : `${structureBonuses.length} estructuras`
+
+  function close() {
+    setOpen(false)
+    setGuided(null)
+  }
 
   useEffect(() => {
     if (!structureGuide) return
@@ -67,14 +77,31 @@ function StructureBonuses() {
       setPreset('')
     }
     setGuided(key)
+    setOpen(true)
     setStructureGuide(null)
   }, [structureGuide, structureBonuses, setStructureGuide])
 
   useEffect(() => {
-    if (!guided) return
-    const node = document.querySelector<HTMLElement>(`[data-guide="${CSS.escape(guided)}"]`)
-    node?.focus()
-  }, [guided, structureBonuses, preset])
+    if (!open) return
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        setGuided(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    if (guided) {
+      const node = document.querySelector<HTMLElement>(`[data-guide="${CSS.escape(guided)}"]`)
+      node?.focus()
+      return
+    }
+    document.querySelector<HTMLInputElement>('.settings-structure-form input')?.focus()
+  }, [guided, open])
 
   function add() {
     const place = system.trim()
@@ -91,119 +118,285 @@ function StructureBonuses() {
   }
 
   return (
-    <div className="settings-row settings-structures-row">
-      <span className="settings-copy">
-        <strong>Estructuras de fabricación</strong>
-        <small>
-          Bono de materiales del sitio donde está el plano, además del ME. En nullsec, un complejo con rig T2 es 5,99 %. Copia
-          la estación si tiene otro rig, y en el plano elige cuál usar. Si el sistema no está aquí, solo cuenta el 1 % del casco.
-        </small>
-      </span>
-      <div className="settings-structures">
-        <form
-          className={guided && structureKey(system, name) === guided ? 'settings-structure-form guided' : 'settings-structure-form'}
-          onSubmit={(event) => {
-            event.preventDefault()
-            add()
+    <>
+      <div className="settings-row">
+        <span className="settings-copy">
+          <strong>Estructuras de fabricación</strong>
+          <small>
+            Bono de materiales del sitio donde está el plano, además del ME. En nullsec, un complejo con rig T2 es 5,99 %. Copia
+            la estación si tiene otro rig, y en el plano elige cuál usar. Si el sistema no está aquí, solo cuenta el 1 % del casco.
+          </small>
+        </span>
+        <span className="settings-control">
+          <span className="settings-structure-summary">{summary}</span>
+          <button type="button" className="settings-reset" onClick={() => setOpen(true)}>
+            {structureBonuses.length > 0 ? 'Editar' : 'Añadir'}
+          </button>
+        </span>
+      </div>
+      {open && (
+        <div
+          className="modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="structure-bonuses-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) close()
           }}
         >
-          <input
-            value={system}
-            onChange={(event) => setSystem(event.target.value)}
-            placeholder="Sistema"
-            aria-label="Sistema de la estructura"
-            maxLength={40}
-          />
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Estructura, si hay varias"
-            aria-label="Nombre de la estructura"
-            maxLength={80}
-          />
-          <select
-            className="settings-select"
-            aria-label="Bono de materiales"
-            data-guide={guided && !structureBonuses.some((row) => structureKey(row.system, row.name) === guided) ? guided : undefined}
-            value={preset}
-            onChange={(event) => setPreset(event.target.value)}
-          >
-            {preset === '' && <option value="">Elige bono</option>}
-            {STRUCTURE_MATERIAL_PRESETS.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.label} · {row.detail}
-              </option>
-            ))}
-            <option value="custom">Otro</option>
-          </select>
-          {preset === 'custom' && (
-            <input
-              value={custom}
-              onChange={(event) => setCustom(event.target.value)}
-              inputMode="decimal"
-              aria-label="Bono personalizado en porcentaje"
-              placeholder="%"
-            />
-          )}
-          <button type="submit" className="settings-reset" disabled={!system.trim() || material == null}>
-            Añadir
-          </button>
-        </form>
-        {structureBonuses.length > 0 && (
-          <ul className="settings-structure-list">
-            {structureBonuses.map((row) => {
-              const rowPreset = STRUCTURE_MATERIAL_PRESETS.find((item) => Math.abs(item.material - row.material) < 1e-8)
-              const value = rowPreset?.id ?? (row.material > 0 ? 'keep' : '')
-              const key = structureKey(row.system, row.name)
-              return (
-                <li key={row.id} className={guided === key ? 'guided' : undefined}>
-                  <span>
-                    <strong>{row.system}</strong>
-                    {row.name ? ` · ${row.name}` : ''}
-                    {row.material > 0 ? ` · ${bonusPercent(row.material)}` : ' · sin bono'}
-                  </span>
-                  <select
-                    className="settings-select"
-                    aria-label={`Bono de ${row.system}`}
-                    data-guide={guided === key ? key : undefined}
-                    value={value}
-                    onChange={(event) => {
-                      const next = STRUCTURE_MATERIAL_PRESETS.find((item) => item.id === event.target.value)
-                      if (!next) return
-                      setStructureBonuses(structureBonuses.map((item) => (item.id === row.id ? { ...item, material: next.material } : item)))
-                    }}
-                  >
-                    {row.material <= 0 && <option value="">Elige bono</option>}
-                    {value === 'keep' && <option value="keep">{bonusPercent(row.material)}</option>}
-                    {STRUCTURE_MATERIAL_PRESETS.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.label} · {item.detail}
-                      </option>
-                    ))}
-                  </select>
+          <div className="modal-card settings-structure-modal">
+            <header>
+              <h2 id="structure-bonuses-title">Estructuras de fabricación</h2>
+              <button type="button" onClick={close} aria-label="Cerrar">
+                ×
+              </button>
+            </header>
+            <p className="dim">
+              Define el bono de materiales de cada sitio. Si una estación tiene otro rig, cópiala y en el plano elige cuál usar.
+            </p>
+            <div className="settings-structures">
+              <form
+                className={guided && structureKey(system, name) === guided ? 'settings-structure-form guided' : 'settings-structure-form'}
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  add()
+                }}
+              >
+                <input
+                  value={system}
+                  onChange={(event) => setSystem(event.target.value)}
+                  placeholder="Sistema"
+                  aria-label="Sistema de la estructura"
+                  maxLength={40}
+                />
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="Estructura, si hay varias"
+                  aria-label="Nombre de la estructura"
+                  maxLength={80}
+                />
+                <select
+                  className="settings-select"
+                  aria-label="Bono de materiales"
+                  data-guide={guided && !structureBonuses.some((row) => structureKey(row.system, row.name) === guided) ? guided : undefined}
+                  value={preset}
+                  onChange={(event) => setPreset(event.target.value)}
+                >
+                  {preset === '' && <option value="">Elige bono</option>}
+                  {STRUCTURE_MATERIAL_PRESETS.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.label} · {row.detail}
+                    </option>
+                  ))}
+                  <option value="custom">Otro</option>
+                </select>
+                {preset === 'custom' && (
+                  <input
+                    value={custom}
+                    onChange={(event) => setCustom(event.target.value)}
+                    inputMode="decimal"
+                    aria-label="Bono personalizado en porcentaje"
+                    placeholder="%"
+                  />
+                )}
+                <button type="submit" className="settings-reset" disabled={!system.trim() || material == null}>
+                  Añadir
+                </button>
+              </form>
+              {structureBonuses.length > 0 ? (
+                <ul className="settings-structure-list">
+                  {structureBonuses.map((row) => {
+                    const rowPreset = STRUCTURE_MATERIAL_PRESETS.find((item) => Math.abs(item.material - row.material) < 1e-8)
+                    const value = rowPreset?.id ?? (row.material > 0 ? 'keep' : '')
+                    const key = structureKey(row.system, row.name)
+                    return (
+                      <li key={row.id} className={guided === key ? 'guided' : undefined}>
+                        <span
+                          className="settings-structure-name"
+                          title={`${row.system}${row.name ? ` · ${row.name}` : ''}${row.material > 0 ? ` · ${bonusPercent(row.material)}` : ' · sin bono'}`}
+                        >
+                          <strong>{row.system}</strong>
+                          {row.name ? ` · ${row.name}` : ''}
+                          {row.material > 0 ? ` · ${bonusPercent(row.material)}` : ' · sin bono'}
+                        </span>
+                        <span className="settings-structure-actions">
+                          <select
+                            className="settings-select"
+                            aria-label={`Bono de ${row.system}`}
+                            data-guide={guided === key ? key : undefined}
+                            value={value}
+                            onChange={(event) => {
+                              const next = STRUCTURE_MATERIAL_PRESETS.find((item) => item.id === event.target.value)
+                              if (!next) return
+                              setStructureBonuses(structureBonuses.map((item) => (item.id === row.id ? { ...item, material: next.material } : item)))
+                            }}
+                          >
+                            {row.material <= 0 && <option value="">Elige bono</option>}
+                            {value === 'keep' && <option value="keep">{bonusPercent(row.material)}</option>}
+                            {STRUCTURE_MATERIAL_PRESETS.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.label} · {item.detail}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="settings-reset"
+                            onClick={() => {
+                              const next = [...structureBonuses]
+                              const index = next.findIndex((item) => item.id === row.id)
+                              next.splice(index + 1, 0, { ...row, id: crypto.randomUUID() })
+                              setStructureBonuses(next)
+                            }}
+                          >
+                            Copiar
+                          </button>
+                          <button
+                            type="button"
+                            className="settings-reset"
+                            onClick={() => setStructureBonuses(structureBonuses.filter((item) => item.id !== row.id))}
+                          >
+                            Quitar
+                          </button>
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <small className="settings-structure-empty">No hay estructuras definidas.</small>
+              )}
+            </div>
+            <div className="modal-actions">
+              <button type="button" onClick={close}>
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function AiExport() {
+  const { profiles, profile } = useCharacter()
+  useSettings().clockMode
+  const initialized = useRef(false)
+  const [picked, setPicked] = useState<string[]>([])
+  const [skills, setSkills] = useState(true)
+  const [inventory, setInventory] = useState(true)
+  const [wallet, setWallet] = useState(true)
+  const [planetary, setPlanetary] = useState(true)
+  const [copying, setCopying] = useState(false)
+  const [status, setStatus] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (profiles.length === 0) {
+      setPicked([])
+      return
+    }
+    if (!initialized.current) {
+      initialized.current = true
+      setPicked(profile ? [profile.id] : [profiles[0]!.id])
+      return
+    }
+    setPicked((current) => current.filter((id) => profiles.some((item) => item.id === id)))
+  }, [profiles, profile])
+
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(null), 2400)
+    return () => window.clearTimeout(timer)
+  }, [status])
+
+  const allPicked = profiles.length > 0 && picked.length === profiles.length
+  const anyPart = skills || inventory || wallet || planetary
+  const canCopy = picked.length > 0 && anyPart && !copying
+
+  function toggleCharacter(id: string) {
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
+  }
+
+  async function copy() {
+    if (!canCopy) return
+    setCopying(true)
+    setStatus(null)
+    try {
+      const selected = profiles.filter((item) => picked.includes(item.id))
+      const coloniesByProfile = new Map<string, AiExportColonyState>()
+      if (planetary) {
+        await Promise.all(
+          selected.map(async (item) => {
+            coloniesByProfile.set(item.id, await loadExportColonies(item))
+          })
+        )
+      }
+      const text = buildAiExport(selected, { skills, inventory, wallet, planetary }, coloniesByProfile)
+      await navigator.clipboard.writeText(text)
+      setStatus('Copiado')
+    } catch {
+      setStatus('No se pudo copiar')
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  return (
+    <div className="settings-row settings-export-row">
+      <span className="settings-copy">
+        <strong>Información para IA</strong>
+        <small>
+          Copia al portapapeles el estado actual de los personajes elegidos. El texto lleva solo los datos; el prompt se escribe
+          fuera de la aplicación.
+        </small>
+      </span>
+      <div className="settings-export">
+        {profiles.length === 0 ? (
+          <small className="settings-export-empty">No hay ningún personaje conectado.</small>
+        ) : (
+          <>
+            <span className="settings-toggle kill-period settings-export-chars" role="group" aria-label="Personajes a exportar">
+              <button type="button" className={allPicked ? 'active' : ''} aria-pressed={allPicked} onClick={() => setPicked(profiles.map((item) => item.id))}>
+                Todos
+              </button>
+              {profiles.map((item) => {
+                const active = picked.includes(item.id)
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    className="settings-reset"
-                    onClick={() => {
-                      const next = [...structureBonuses]
-                      const index = next.findIndex((item) => item.id === row.id)
-                      next.splice(index + 1, 0, { ...row, id: crypto.randomUUID() })
-                      setStructureBonuses(next)
-                    }}
+                    className={active ? 'active' : ''}
+                    aria-pressed={active}
+                    onClick={() => toggleCharacter(item.id)}
                   >
-                    Copiar
+                    {item.character.name}
                   </button>
-                  <button
-                    type="button"
-                    className="settings-reset"
-                    onClick={() => setStructureBonuses(structureBonuses.filter((item) => item.id !== row.id))}
-                  >
-                    Quitar
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+                )
+              })}
+            </span>
+            <span className="settings-toggle kill-period" role="group" aria-label="Datos a exportar">
+              <button type="button" className={skills ? 'active' : ''} aria-pressed={skills} onClick={() => setSkills((value) => !value)}>
+                Habilidades
+              </button>
+              <button type="button" className={inventory ? 'active' : ''} aria-pressed={inventory} onClick={() => setInventory((value) => !value)}>
+                Inventario
+              </button>
+              <button type="button" className={wallet ? 'active' : ''} aria-pressed={wallet} onClick={() => setWallet((value) => !value)}>
+                Monedero
+              </button>
+              <button type="button" className={planetary ? 'active' : ''} aria-pressed={planetary} onClick={() => setPlanetary((value) => !value)}>
+                Planetary
+              </button>
+            </span>
+            <span className="settings-export-actions">
+              <button type="button" className="settings-reset" disabled={!canCopy} onClick={() => void copy()}>
+                {copying ? 'Copiando…' : 'Copiar'}
+              </button>
+              {status && <small className="settings-export-status">{status}</small>}
+            </span>
+          </>
         )}
       </div>
     </div>
@@ -323,7 +516,7 @@ export function Settings() {
 
         <StructureBonuses />
 
-        <div className="settings-row">
+        <div className="settings-row settings-kill-row">
           <span className="settings-copy">
             <strong>Killboard</strong>
             <small>Vista, periodo y entidad con los que se abre Killmails. Normal muestra el listado; Estadísticas, los gráficos.</small>
@@ -370,6 +563,8 @@ export function Settings() {
             </span>
           </span>
         </div>
+
+        <AiExport />
 
         <div className="settings-row">
           <span className="settings-copy">

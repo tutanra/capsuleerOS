@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Menu, ipcMain, screen, type Rectangle } from 'electron'
 import { join } from 'node:path'
-import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, hubDepth, itemHistory, itemMarket, listCharacters, listIndustry, loadColonies, loadKillmailFeed, loadKillmailTops, loadKillmails, openZkillKill, quoteAppraisal, quoteIndustry, removeCharacter, reorderCharacters, resolveAppraisalLines, searchMarketTypes, skillDescription, systemDepth } from './eve'
+import { addCharacter, cachedCharacters, cancelLogin, characterMarketRegion, hasStoredCharacters, hubDepth, itemHistory, itemMarket, listCharacters, listIndustry, loadColonies, loadKillmailFeed, loadKillmailTops, loadKillmails, locationSellBook, openZkillKill, quoteAppraisal, quoteIndustry, removeCharacter, reorderCharacters, resolveAppraisalLines, searchMarketTypes, skillDescription, systemDepth } from './eve'
 import type { ParsedAppraisalLine } from '../shared/appraisal'
 import type { AppraisalItem } from '../renderer/src/types'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readStore, writeStore, type WindowState } from './store'
@@ -110,6 +110,9 @@ ipcMain.handle('market:search', (_event, query: string) => searchMarketTypes(que
 ipcMain.handle('market:region', (_event, characterId: number) => characterMarketRegion(characterId))
 ipcMain.handle('market:orders', (_event, characterId: number, regionId: number, typeId: number) =>
   itemMarket(characterId, regionId, typeId)
+)
+ipcMain.handle('market:location-sells', (_event, characterId: number, orderId: string) =>
+  locationSellBook(characterId, orderId)
 )
 ipcMain.handle('market:history', (_event, regionId: number, typeId: number) => itemHistory(regionId, typeId))
 ipcMain.handle('skills:description', (_event, typeId: number) => skillDescription(typeId))

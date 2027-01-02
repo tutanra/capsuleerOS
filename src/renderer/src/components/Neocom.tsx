@@ -22,14 +22,15 @@ function NeoButton({
   const meta = MODULES[id]
   const classes = ['neo-btn']
   if (util) classes.push('util')
-  if (active === id) classes.push('active')
+  const selected = active === id || (id === 'wallet' && active === 'market')
+  if (selected) classes.push('active')
   return (
     <button
       type="button"
       className={classes.join(' ')}
       data-label={meta.title}
       aria-label={meta.title}
-      aria-current={active === id ? 'page' : undefined}
+      aria-current={selected ? 'page' : undefined}
       onClick={() => onSelect(id)}
     >
       <ModuleIcon id={id} />

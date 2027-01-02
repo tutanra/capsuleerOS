@@ -9,7 +9,6 @@ import { Industry } from './modules/Industry'
 import { Inventory } from './modules/Inventory'
 import { ItemMarket } from './modules/ItemMarket'
 import { Killmails } from './modules/Killmails'
-import { Market } from './modules/Market'
 import { Overview } from './modules/Overview'
 import { Planetary } from './modules/Planetary'
 import { Settings } from './modules/Settings'
@@ -69,14 +68,15 @@ export function App() {
                   <div className="module-pane" hidden={module !== 'skills'}>
                     <Skills key={profile.id} />
                   </div>
-                  <div className="module-pane" hidden={module !== 'market'}>
-                    <Market key={profile.id} />
-                  </div>
                   <div className="module-pane" hidden={module !== 'inventory'}>
                     <Inventory key={profile.id} />
                   </div>
-                  <div className="module-pane" hidden={module !== 'wallet'}>
-                    <Wallet key={profile.id} />
+                  <div className="module-pane" hidden={module !== 'wallet' && module !== 'market'}>
+                    <Wallet
+                      key={profile.id}
+                      tab={module === 'market' ? 'market' : 'wallet'}
+                      onTab={setModule}
+                    />
                   </div>
                   <div className="module-pane" hidden={module !== 'industry'}>
                     <Industry key={profile.id} onOpen={setModule} />
